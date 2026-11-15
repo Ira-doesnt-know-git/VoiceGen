@@ -15,7 +15,11 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .direction import with_default_gender
 from .engine import EngineError, QwenEngine
-from .models import REPOSITORIES, ROOT, SUGGESTION_REPOSITORY, TRANSCRIPTION_REPOSITORY, model_installed
+from .isolation import DialogueIsolator
+from .models import (
+    ISOLATION_REPOSITORY, REPOSITORIES, ROOT, SUGGESTION_REPOSITORY, TRANSCRIPTION_REPOSITORY,
+    model_installed,
+)
 from .reference import WhisperTranscriber, read_reference, reference_wav
 from .schema import (
     DesignRequest, Language, Mode, SaveVoiceRequest, SpeechRequest, Status, Suggestion,
@@ -42,6 +46,7 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
             app.state.engine = engine_factory()
             app.state.writer = Writer()
             app.state.transcriber = WhisperTranscriber()
+            app.state.isolator = DialogueIsolator()
             with (
                 ThreadPoolExecutor(max_workers=1, thread_name_prefix="voicegen-mlx") as worker,
                 ThreadPoolExecutor(max_workers=1, thread_name_prefix="voicegen-writer") as writer_worker,
@@ -126,6 +131,10 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
                 "repository": TRANSCRIPTION_REPOSITORY,
                 "installed": model_installed("whisper"),
             },
+            "isolation_model": {
+                "repository": ISOLATION_REPOSITORY,
+                "installed": model_installed("isolate"),
+            },
         }
 
     @api.post("/transcriptions", response_model=Transcription)
@@ -144,6 +153,27 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
         except Exception as error:
             log.exception("Whisper transcription failed")
             raise StoreError(502, "Whisper transcription failed. Check the VoiceGen server log.") from error
+
+    @api.post(
+        "/isolations", response_class=Response,
+        responses={200: {"content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}}},
+    )
+    async def isolate(audio: UploadFile) -> Response:
+        if not model_installed("isolate"):
+            raise StoreError(503, "Install MossFormer2 with: uv run --no-sync python -m voicegen.models isolate")
+
+        def run_isolation() -> bytes:
+            data = read_reference(audio.file)
+            return app.state.isolator.isolate(data)
+
+        try:
+            wav = await get_running_loop().run_in_executor(app.state.writer_worker, run_isolation)
+        except StoreError:
+            raise
+        except Exception as error:
+            log.exception("MossFormer2 isolation failed")
+            raise StoreError(502, "Voice isolation failed. Check the VoiceGen server log.") from error
+        return Response(wav, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
     @api.post("/system-recordings", status_code=202, response_model=SystemRecording)
     def start_system_recording():

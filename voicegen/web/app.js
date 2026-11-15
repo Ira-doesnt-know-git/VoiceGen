@@ -62,7 +62,7 @@ document.querySelectorAll("select[name=language]").forEach((select) => {
 });
 
 async function api(path, options = {}) {
-    const { method = "GET", body } = options;
+    const { method = "GET", body, asBlob = false } = options;
     const multipart = body instanceof FormData;
     const response = await fetch(`/api/v1${path}`, {
         method,
@@ -71,6 +71,7 @@ async function api(path, options = {}) {
         body: multipart ? body : body ? JSON.stringify(body) : undefined,
     });
     if (response.status === 204) return null;
+    if (response.ok && asBlob) return response.blob();
     const data = await response.json();
     if (!response.ok) {
         const detail = Array.isArray(data.detail)
@@ -109,7 +110,7 @@ function paintModelStatus() {
     }
     updateSubmitButtons();
     updateSuggestionButtons();
-    clone.updateStatus(state.status?.transcription_model);
+    clone.updateStatus(state.status);
 }
 
 function updateSubmitButtons() {

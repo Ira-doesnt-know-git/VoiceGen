@@ -36,6 +36,12 @@ To enable **Auto-transcribe** in Clone Voice, install the 8-bit Whisper large-v3
 uv run --no-sync python -m voicegen.models whisper
 ```
 
+To enable **Isolate voice**, install the MossFormer2 SE 48 kHz speech enhancement model (about 221 MB).
+
+```sh
+uv run --no-sync python -m voicegen.models isolate
+```
+
 ## Use the app
 
 1. In **Create Voice**, write a voice description and generate one or more takes from the audition script. Play them and save your favorite as a named voice.
@@ -52,7 +58,8 @@ In **Generate Audio**, **Suggest** drafts a short script using the selected voic
 
 1. Upload a WAV or choose **Record**, then select **Microphone** or **System audio**. Use a clear sample with one speaker. VoiceGen accepts 1–60 seconds of audio.
 2. **System audio** records the sound currently playing on the Mac. On first use, grant **VoiceGen Audio Recorder** permission to record system audio in macOS. **Microphone** uses your browser’s microphone permission.
-3. Preview the sample and select **Auto-transcribe** or type the transcript. Review and correct the exact spoken words. Select **Save cloned voice** when ready. The voice then appears in the shared library for **Generate Audio**.
+3. If the sample has music or other background sound, select **Isolate voice** and compare the two players. **Use isolated audio** switches the reference used for transcription and saving. **Discard preview** keeps the current reference. Any transcript you’ve entered stays editable.
+4. Select **Auto-transcribe** or type the transcript. Review it against the active reference, then select **Save cloned voice**. The voice appears in the shared library for **Generate Audio**.
 
 On a fresh checkout, build the system audio recorder once using the macOS Swift toolchain. System audio requires macOS 14.2 or newer.
 
@@ -64,11 +71,12 @@ Local data lives in `.data/`, including the SQLite database and both audio libra
 
 ## API
 
-The browser uses the same JSON API as scripts and potential MCP clients. All routes below are relative to `http://127.0.0.1:8765/api/v1`. The full contract is available as [OpenAPI JSON](http://127.0.0.1:8765/api/v1/openapi.json).
+The browser uses the same API as scripts and potential MCP clients. All routes below are relative to `http://127.0.0.1:8765/api/v1`. The full contract is available as [OpenAPI JSON](http://127.0.0.1:8765/api/v1/openapi.json).
 
 | Method and path | Function |
 | --- | --- |
-| `GET /status` | TTS, writing, and transcription model installation plus audio queue status |
+| `GET /status` | TTS, writing, transcription, and isolation model installation plus audio queue status |
+| `POST /isolations` | Reduce background noise in the multipart `audio` WAV using MossFormer2 SE. Returns an `audio/wav` preview without saving to the library |
 | `POST /transcriptions` | Transcribe a WAV locally with Whisper. Multipart fields are `audio` and optional `language`. Returns text for review |
 | `POST /system-recordings` | Start macOS system audio capture |
 | `GET /system-recordings/{id}` | Check capture status and get the WAV URL when ready |

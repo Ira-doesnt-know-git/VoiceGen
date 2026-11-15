@@ -43,15 +43,19 @@ def decode_reference(data: bytes, sample_rate: int) -> miniaudio.DecodedSoundFil
     return sound
 
 
-def reference_wav(data: bytes) -> tuple[bytes, float]:
-    audio = decode_reference(data, sample_rate=24000)
+def pcm_wav(samples: bytes, sample_rate: int) -> bytes:
     with io.BytesIO() as output:
         with wave.open(output, "wb") as wav:
             wav.setnchannels(1)
             wav.setsampwidth(2)
-            wav.setframerate(audio.sample_rate)
-            wav.writeframes(audio.samples.tobytes())
-        return output.getvalue(), audio.num_frames / audio.sample_rate
+            wav.setframerate(sample_rate)
+            wav.writeframes(samples)
+        return output.getvalue()
+
+
+def reference_wav(data: bytes) -> tuple[bytes, float]:
+    audio = decode_reference(data, sample_rate=24000)
+    return pcm_wav(audio.samples.tobytes(), audio.sample_rate), audio.num_frames / audio.sample_rate
 
 
 class WhisperTranscriber:

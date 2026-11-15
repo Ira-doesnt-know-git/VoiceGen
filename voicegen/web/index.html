@@ -141,8 +141,20 @@
                                     <span id="clone-sample-name"></span>
                                     <button id="clone-discard" class="take-action discard" type="button">Discard sample</button>
                                 </div>
-                                <audio id="clone-playback" controls preload="metadata" aria-label="Preview reference audio"></audio>
+                                <audio id="clone-playback" controls preload="metadata" aria-label="Play current reference audio"></audio>
+                                <div class="capture-actions" id="clone-isolate-actions">
+                                    <button id="clone-isolate" class="button secondary" type="button" disabled>Isolate voice</button>
+                                </div>
+                                <p id="clone-isolate-help" class="field-note" hidden>Install MossFormer2 with <code>uv run --no-sync python -m voicegen.models isolate</code> to isolate speech.</p>
                             </div>
+                            <section id="clone-isolation" class="field" aria-labelledby="clone-isolation-label" hidden>
+                                <h3 id="clone-isolation-label">Isolated preview</h3>
+                                <audio id="clone-isolated-playback" controls preload="metadata" aria-label="Play isolated preview"></audio>
+                                <div class="capture-actions">
+                                    <button id="clone-use-isolated" class="button secondary" type="button">Use isolated audio</button>
+                                    <button id="clone-discard-isolated" class="take-action discard" type="button">Discard preview</button>
+                                </div>
+                            </section>
                         </section>
                         <section class="editor" aria-labelledby="clone-transcript-title">
                             <h2 id="clone-transcript-title">Voice and transcript</h2>

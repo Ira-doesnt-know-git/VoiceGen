@@ -98,3 +98,4 @@ class Status(BaseModel):
     busy: bool
     suggestion_model: ModelStatus
     transcription_model: ModelStatus
+    isolation_model: ModelStatus

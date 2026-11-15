@@ -11,7 +11,11 @@ REPOSITORIES = {
 }
 SUGGESTION_REPOSITORY = "mlx-community/Qwen3.5-4B-4bit"
 TRANSCRIPTION_REPOSITORY = "mlx-community/whisper-large-v3-turbo-asr-8bit"
-MODEL_REPOSITORIES = {**REPOSITORIES, "suggest": SUGGESTION_REPOSITORY, "whisper": TRANSCRIPTION_REPOSITORY}
+ISOLATION_REPOSITORY = "starkdmi/MossFormer2-SE"
+MODEL_REPOSITORIES = {
+    **REPOSITORIES, "suggest": SUGGESTION_REPOSITORY, "whisper": TRANSCRIPTION_REPOSITORY,
+    "isolate": ISOLATION_REPOSITORY,
+}
 MODEL_LOAD_LOCK = Lock()
 
 
@@ -21,6 +25,8 @@ def model_path(kind: str) -> Path:
 
 def model_installed(kind: str) -> bool:
     path = model_path(kind)
+    if kind == "isolate":
+        return all((path / name).is_file() for name in ("config.json", "model.safetensors"))
     if kind == "suggest":
         return all((path / name).is_file() for name in (
             "chat_template.jinja", "config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json",

@@ -107,7 +107,10 @@ select { height: 43px; }
 #clone-form audio { width: 100%; height: 40px; }
 #clone-sample-name { overflow-wrap: anywhere; color: var(--muted); font-size: 13px; }
 #clone-discard { flex: none; }
-#clone-transcribe { min-height: 32px; padding: 4px 8px; }
+#clone-transcribe, #clone-isolate, #clone-use-isolated { min-height: 32px; padding: 4px 8px; }
+#clone-isolation { border-top: 1px solid var(--line); padding-top: 14px; }
+#clone-isolation h3 { font-size: 13px; font-weight: 610; }
+#clone-isolation .capture-actions { flex-wrap: wrap; }
 .clone-save { justify-content: flex-end; }
 
 .takes-panel { min-width: 0; }

@@ -48,18 +48,23 @@ export function setupClone({api, notify, onSaved}) {
     const source = element("source");
     const fileInput = element("file");
     const preview = element("playback");
+    const isolatedPreview = element("isolated-playback");
+    const isolateButton = element("isolate");
     const transcript = element("transcript");
     const language = element("language");
     const name = element("name");
 
     let sample = null;
     let previewUrl = null;
+    let isolatedSample = null;
+    let isolatedUrl = null;
     let pending = null;
     let session = null;
     let systemId = null;
     let clockTimer = null;
     let canceledStart = false;
     let whisperInstalled = false;
+    let isolationInstalled = false;
     let modelStatusKnown = false;
 
     function paint() {
@@ -70,6 +75,13 @@ export function setupClone({api, notify, onSaved}) {
         element("system-help").hidden = source.value !== "system";
         element("sample").hidden = !sample;
         element("discard").disabled = Boolean(pending);
+        element("isolation").hidden = !isolatedSample;
+        element("isolate-actions").hidden = Boolean(isolatedSample);
+        element("isolate-help").hidden = !modelStatusKnown || isolationInstalled;
+        isolateButton.textContent = pending === "isolating" ? "Isolating voice…" : "Isolate voice";
+        isolateButton.disabled = !sample || !isolationInstalled || Boolean(pending);
+        element("use-isolated").disabled = Boolean(pending);
+        element("discard-isolated").disabled = Boolean(pending);
         element("whisper-help").hidden = !modelStatusKnown || whisperInstalled;
         element("record-label").textContent = recording ? "Stop recording"
             : waitingForSystem ? "Cancel"
@@ -86,7 +98,20 @@ export function setupClone({api, notify, onSaved}) {
         mode.disabled = source.disabled = fileInput.disabled = Boolean(pending);
     }
 
-    function setSample(file) {
+    function setIsolation(file) {
+        isolatedPreview.pause();
+        if (isolatedUrl) URL.revokeObjectURL(isolatedUrl);
+        isolatedSample = file;
+        isolatedUrl = file ? URL.createObjectURL(file) : null;
+        if (isolatedUrl) isolatedPreview.src = isolatedUrl;
+        else if (isolatedPreview.hasAttribute("src")) {
+            isolatedPreview.removeAttribute("src");
+            isolatedPreview.load();
+        }
+    }
+
+    function setSample(file, {keepTranscript = false} = {}) {
+        setIsolation(null);
         preview.pause();
         if (previewUrl) URL.revokeObjectURL(previewUrl);
         previewUrl = file ? URL.createObjectURL(file) : null;
@@ -96,7 +121,7 @@ export function setupClone({api, notify, onSaved}) {
             preview.load();
         }
         sample = file;
-        transcript.value = "";
+        if (!keepTranscript) transcript.value = "";
         element("sample-name").textContent = file?.name ?? "";
         paint();
     }
@@ -206,6 +231,7 @@ export function setupClone({api, notify, onSaved}) {
         pending = "starting";
         canceledStart = false;
         preview.pause();
+        isolatedPreview.pause();
         paint();
         if (selected === "system") {
             await recordSystemAudio();
@@ -278,6 +304,35 @@ export function setupClone({api, notify, onSaved}) {
         fileInput.value = "";
         setSample(null);
     });
+    preview.addEventListener("play", () => isolatedPreview.pause());
+    isolatedPreview.addEventListener("play", () => preview.pause());
+    isolateButton.addEventListener("click", async () => {
+        const data = new FormData();
+        data.append("audio", sample);
+        pending = "isolating";
+        paint();
+        try {
+            const wav = await api("/isolations", {method: "POST", body: data, asBlob: true});
+            setIsolation(new File([wav], "Isolated dialogue.wav", {type: "audio/wav"}));
+            notify("Isolated preview ready.");
+        } catch (error) {
+            notify(error.message, true);
+        } finally {
+            pending = null;
+            paint();
+        }
+    });
+    element("use-isolated").addEventListener("click", () => {
+        fileInput.value = "";
+        setSample(isolatedSample, {keepTranscript: true});
+        isolateButton.focus({preventScroll: true});
+        notify(transcript.value.trim() ? "Using isolated audio. Check the transcript against this version." : "Using isolated audio.");
+    });
+    element("discard-isolated").addEventListener("click", () => {
+        setIsolation(null);
+        paint();
+        isolateButton.focus({preventScroll: true});
+    });
     element("transcribe").addEventListener("click", async () => {
         const original = transcript.value;
         const selectedLanguage = language.value;
@@ -329,13 +384,15 @@ export function setupClone({api, notify, onSaved}) {
             void fetch(`/api/v1/system-recordings/${systemId}`, {method: "DELETE", keepalive: true}).catch(() => {});
         }
         if (previewUrl) URL.revokeObjectURL(previewUrl);
+        if (isolatedUrl) URL.revokeObjectURL(isolatedUrl);
     });
 
     return {
         stopRecording,
         updateStatus(status) {
             modelStatusKnown = Boolean(status);
-            whisperInstalled = Boolean(status?.installed);
+            whisperInstalled = Boolean(status?.transcription_model?.installed);
+            isolationInstalled = Boolean(status?.isolation_model?.installed);
             paint();
         },
     };
