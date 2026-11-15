@@ -1,0 +1,268 @@
+import logging
+import os
+from asyncio import get_running_loop
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from pathlib import Path
+from time import perf_counter
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, FastAPI, Form, Request, Response, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .direction import with_default_gender
+from .engine import EngineError, QwenEngine
+from .models import REPOSITORIES, ROOT, SUGGESTION_REPOSITORY, TRANSCRIPTION_REPOSITORY, model_installed
+from .reference import WhisperTranscriber, read_reference, reference_wav
+from .schema import (
+    DesignRequest, Language, Mode, SaveVoiceRequest, SpeechRequest, Status, Suggestion,
+    SuggestionRequest, SystemRecording, Take, Transcription, Voice,
+)
+from .storage import Library, StoreError
+from .suggestions import SETUP, SuggestionError, Writer, available as suggestions_available
+from .system_audio import SystemAudio
+
+WEB = Path(__file__).resolve().parent / "web"
+DATA = Path(os.environ.get("VOICEGEN_DATA_DIR", ROOT / ".data")).expanduser().resolve()
+log = logging.getLogger(__name__)
+
+
+def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        library = Library(data_dir)
+        system_audio = None
+        try:
+            app.state.library = library
+            system_audio = SystemAudio(data_dir)
+            app.state.system_audio = system_audio
+            app.state.engine = engine_factory()
+            app.state.writer = Writer()
+            app.state.transcriber = WhisperTranscriber()
+            with (
+                ThreadPoolExecutor(max_workers=1, thread_name_prefix="voicegen-mlx") as worker,
+                ThreadPoolExecutor(max_workers=1, thread_name_prefix="voicegen-writer") as writer_worker,
+            ):
+                app.state.worker = worker
+                app.state.writer_worker = writer_worker
+                yield
+        finally:
+            try:
+                if system_audio is not None:
+                    system_audio.close()
+            finally:
+                library.close()
+
+    app = FastAPI(
+        title="VoiceGen", version="1.0.0", lifespan=lifespan,
+        docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json",
+    )
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "[::1]"])
+
+    @app.middleware("http")
+    async def check_browser_origin(request: Request, call_next):
+        if request.method in ("POST", "DELETE"):
+            origin = request.headers.get("origin")
+            if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
+                return JSONResponse({"detail": "VoiceGen only accepts changes from its own origin."}, status_code=403)
+        return await call_next(request)
+
+    @app.exception_handler(StoreError)
+    async def store_error(_request: Request, error: StoreError):
+        return JSONResponse({"detail": str(error)}, status_code=error.status)
+
+    def run_take(take: dict) -> None:
+        library = app.state.library
+        identifier = take["id"]
+        temporary = library.wav("takes", identifier).with_suffix(".part")
+        try:
+            started = perf_counter()
+            library.start_take(identifier)
+            reference = None
+            if take["voice_id"]:
+                voice_id = take["voice_id"]
+                voice = library.voice(voice_id)
+                reference = (library.audio("voices", voice_id), voice["reference_text"])
+            duration, peaks = app.state.engine.synthesize(take, reference, temporary)
+            library.finish_take(identifier, temporary, duration, perf_counter() - started, peaks)
+        except (EngineError, StoreError) as error:
+            library.fail_take(identifier, str(error))
+        except Exception as error:
+            log.exception("Generation failed for take %s", identifier)
+            library.fail_take(identifier, f"Generation failed ({type(error).__name__}). Check the VoiceGen server log.")
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def enqueue(mode: Mode, **fields) -> dict:
+        library = app.state.library
+        # Keep queue insertion and dispatch in the same order for concurrent callers.
+        with library.lock:
+            take = library.queue_take(mode, **fields)
+            try:
+                app.state.worker.submit(run_take, take)
+            except RuntimeError:
+                library.fail_take(take["id"], "VoiceGen is shutting down.")
+                return library.take(take["id"])
+        return take
+
+    api = APIRouter(prefix="/api/v1")
+
+    @api.get("/status", response_model=Status)
+    def status():
+        return {
+            "models": {
+                kind: {"repository": repo, "installed": model_installed(kind)}
+                for kind, repo in REPOSITORIES.items()
+            },
+            "busy": app.state.library.busy(),
+            "suggestion_model": {
+                "repository": SUGGESTION_REPOSITORY,
+                "installed": suggestions_available(),
+            },
+            "transcription_model": {
+                "repository": TRANSCRIPTION_REPOSITORY,
+                "installed": model_installed("whisper"),
+            },
+        }
+
+    @api.post("/transcriptions", response_model=Transcription)
+    async def transcribe(audio: UploadFile, language: Annotated[Language, Form()] = "auto"):
+        if not model_installed("whisper"):
+            raise StoreError(503, "Install Whisper with: uv run --no-sync python -m voicegen.models whisper")
+
+        def run_transcription() -> dict:
+            data = read_reference(audio.file)
+            return app.state.transcriber.transcribe(data, language)
+
+        try:
+            return await get_running_loop().run_in_executor(app.state.writer_worker, run_transcription)
+        except StoreError:
+            raise
+        except Exception as error:
+            log.exception("Whisper transcription failed")
+            raise StoreError(502, "Whisper transcription failed. Check the VoiceGen server log.") from error
+
+    @api.post("/system-recordings", status_code=202, response_model=SystemRecording)
+    def start_system_recording():
+        return app.state.system_audio.start()
+
+    @api.get("/system-recordings/{recording_id}", response_model=SystemRecording)
+    def get_system_recording(recording_id: UUID):
+        return app.state.system_audio.status(str(recording_id))
+
+    @api.post("/system-recordings/{recording_id}/stop", response_model=SystemRecording)
+    def stop_system_recording(recording_id: UUID):
+        return app.state.system_audio.stop(str(recording_id))
+
+    @api.get("/system-recordings/{recording_id}/audio", response_class=FileResponse)
+    def get_system_recording_audio(recording_id: UUID):
+        return FileResponse(app.state.system_audio.audio(str(recording_id)), media_type="audio/wav")
+
+    @api.delete("/system-recordings/{recording_id}", status_code=204)
+    def discard_system_recording(recording_id: UUID):
+        app.state.system_audio.discard(str(recording_id))
+        return Response(status_code=204)
+
+    @api.post("/suggestions", response_model=Suggestion)
+    async def suggest(body: SuggestionRequest):
+        if not suggestions_available():
+            raise StoreError(503, SETUP)
+        try:
+            return await get_running_loop().run_in_executor(
+                app.state.writer_worker, app.state.writer.suggest, body,
+            )
+        except SuggestionError as error:
+            raise StoreError(502, str(error)) from error
+        except Exception as error:
+            log.exception("Writing suggestion failed")
+            raise StoreError(502, "The local writing model failed. Check the VoiceGen server log.") from error
+
+    @api.post("/designs", status_code=202, response_model=Take)
+    def design(body: DesignRequest, response: Response):
+        if not model_installed("design"):
+            raise StoreError(503, "VoiceDesign model is missing. Run: uv run --extra mlx python -m voicegen.models design")
+        take = enqueue(
+            "design", prompt=with_default_gender(body.prompt, body.gender),
+            text=body.text, language=body.language,
+        )
+        response.headers["Location"] = f"/api/v1/takes/{take['id']}"
+        return take
+
+    @api.post("/generations", status_code=202, response_model=Take)
+    def generate(body: SpeechRequest, response: Response):
+        if not model_installed("base"):
+            raise StoreError(503, "Base model is missing. Run: uv run --extra mlx python -m voicegen.models base")
+        take = enqueue("speech", **body.model_dump(mode="json"))
+        response.headers["Location"] = f"/api/v1/takes/{take['id']}"
+        return take
+
+    @api.get("/takes", response_model=list[Take])
+    def takes(mode: Mode | None = None):
+        return app.state.library.list_takes(mode)
+
+    @api.get("/takes/{take_id}", response_model=Take)
+    def get_take(take_id: UUID):
+        return app.state.library.take(str(take_id))
+
+    @api.get("/takes/{take_id}/audio", response_class=FileResponse)
+    def take_audio(take_id: UUID, download: bool = False):
+        identifier = str(take_id)
+        path = app.state.library.audio("takes", identifier)
+        return FileResponse(
+            path, media_type="audio/wav",
+            filename=f"voicegen-{identifier[:8]}.wav" if download else None,
+        )
+
+    @api.delete("/takes/{take_id}", status_code=204)
+    def discard_take(take_id: UUID):
+        app.state.library.discard_take(str(take_id))
+        return Response(status_code=204)
+
+    @api.get("/voices", response_model=list[Voice])
+    def voices():
+        return app.state.library.list_voices()
+
+    @api.post("/voices", status_code=201, response_model=Voice)
+    def save_voice(body: SaveVoiceRequest):
+        return app.state.library.save_voice(str(body.take_id), body.name)
+
+    @api.post("/voices/clone", status_code=201, response_model=Voice)
+    def clone_voice(
+        audio: UploadFile, name: Annotated[str, Form(min_length=1, max_length=80)],
+        transcript: Annotated[str, Form(min_length=1, max_length=4000)],
+        language: Annotated[Language, Form()] = "auto",
+    ):
+        name, transcript = name.strip(), transcript.strip()
+        if not name or not transcript:
+            raise StoreError(422, "Enter a voice name and the reviewed transcript.")
+        wav, duration = reference_wav(read_reference(audio.file))
+        return app.state.library.save_reference(name, transcript, language, duration, wav)
+
+    @api.get("/voices/{voice_id}", response_model=Voice)
+    def get_voice(voice_id: UUID):
+        return app.state.library.voice(str(voice_id))
+
+    @api.get("/voices/{voice_id}/audio", response_class=FileResponse)
+    def voice_audio(voice_id: UUID):
+        path = app.state.library.audio("voices", str(voice_id))
+        return FileResponse(path, media_type="audio/wav")
+
+    @api.delete("/voices/{voice_id}", status_code=204)
+    def delete_voice(voice_id: UUID):
+        app.state.library.delete_voice(str(voice_id))
+        return Response(status_code=204)
+
+    app.include_router(api)
+    app.mount("/assets", StaticFiles(directory=WEB), name="assets")
+
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(WEB / "index.html")
+
+    return app
+
+
+app = create_app()

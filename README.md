@@ -1,0 +1,102 @@
+# VoiceGen
+
+VoiceGen is a local browser app for designing voices with Qwen3-TTS and generating new audio from saved voices. It runs on Apple Silicon through MLX. The browser, API, and inference engine all run on the Mac.
+
+## Run
+
+With the dependencies and models installed, start the server from this directory.
+
+```sh
+uv run --no-sync python -m voicegen
+```
+
+Open [VoiceGen](http://127.0.0.1:8765). The server binds to loopback. Use `--port 8766` to change the port.
+
+### First-time setup
+
+Install [uv](https://docs.astral.sh/uv/) and use Python 3.12–3.14. The commands below install the locked Python dependencies and download the two 8-bit model packs from Hugging Face, about 6.2 GB combined.
+
+```sh
+uv sync --locked --extra mlx
+uv run --no-sync python -m voicegen.models
+```
+
+Pass `design` or `base` to download or repair just one model. VoiceGen can run offline after setup. The first request for each model loads it into memory. The server keeps both models warm and processes one take at a time.
+
+To enable the **Suggest** wands, install the optional Qwen3.5 4B writing model. The 4-bit MLX weights and tokenizer add about 3.1 GB. The model loads on first use, then stays warm.
+
+```sh
+uv sync --locked --extra mlx --extra suggestions
+uv run --no-sync python -m voicegen.models suggest
+```
+
+To enable **Auto-transcribe** in Clone Voice, install the 8-bit Whisper large-v3-turbo model (about 868 MB).
+
+```sh
+uv run --no-sync python -m voicegen.models whisper
+```
+
+## Use the app
+
+1. In **Create Voice**, write a voice description and generate one or more takes from the audition script. Play them and save your favorite as a named voice.
+2. In **Generate Audio**, choose a saved voice and enter new text. Each completed take has playback, waveform seeking, WAV download, and discard controls.
+3. **Discard** removes the take and its WAV. A saved voice owns a separate copy of the audition, so you can discard the audition and still use the template. Deleting a saved voice leaves previously generated speech available.
+
+The **Suggest** wand on either Create Voice field drafts from the other field and the selected language. Voice direction is written in English. Audition scripts use the selected speech language, with Auto inferring it from the source. Drafts are editable, and **Undo** restores the previous field value.
+
+In **Generate Audio**, **Suggest** drafts a short script using the selected voice. **Auto** follows the saved voice's language or infers it from the reference transcript.
+
+**Voice gender** guides the description wand. For an audition, VoiceGen applies the selection when the description omits gender. An explicit gender cue in the description takes precedence. **Neutral** requests a gender-neutral voice.
+
+### Clone Voice
+
+1. Upload a WAV or choose **Record**, then select **Microphone** or **System audio**. Use a clear sample with one speaker. VoiceGen accepts 1–60 seconds of audio.
+2. **System audio** records the sound currently playing on the Mac. On first use, grant **VoiceGen Audio Recorder** permission to record system audio in macOS. **Microphone** uses your browser’s microphone permission.
+3. Preview the sample and select **Auto-transcribe** or type the transcript. Review and correct the exact spoken words. Select **Save cloned voice** when ready. The voice then appears in the shared library for **Generate Audio**.
+
+On a fresh checkout, build the system audio recorder once using the macOS Swift toolchain. System audio requires macOS 14.2 or newer.
+
+```sh
+uv run --no-sync python -m voicegen.system_audio --build
+```
+
+Local data lives in `.data/`, including the SQLite database and both audio libraries. Models live in `.models/`. Set `VOICEGEN_DATA_DIR` or `VOICEGEN_MODEL_DIR` to use a different directory. Each data directory is served by one VoiceGen process.
+
+## API
+
+The browser uses the same JSON API as scripts and potential MCP clients. All routes below are relative to `http://127.0.0.1:8765/api/v1`. The full contract is available as [OpenAPI JSON](http://127.0.0.1:8765/api/v1/openapi.json).
+
+| Method and path | Function |
+| --- | --- |
+| `GET /status` | TTS, writing, and transcription model installation plus audio queue status |
+| `POST /transcriptions` | Transcribe a WAV locally with Whisper. Multipart fields are `audio` and optional `language`. Returns text for review |
+| `POST /system-recordings` | Start macOS system audio capture |
+| `GET /system-recordings/{id}` | Check capture status and get the WAV URL when ready |
+| `POST /system-recordings/{id}/stop` | Finish the capture and prepare the WAV |
+| `DELETE /system-recordings/{id}` | Cancel or discard the temporary recording |
+| `POST /suggestions` | Draft text locally from `target` (`description` or `script`), `source`, and optional `language`. Descriptions accept optional `gender`. Scripts accept optional `reference_text` for voice and language context. Returns `text` and `model` |
+| `POST /designs` | Queue an audition with `prompt`, audition `text`, and optional `language` and `gender` |
+| `POST /generations` | Queue speech with `voice_id`, `text` and optional `language` |
+| `GET /takes` | List takes, optionally filtered by `?mode=design` or `?mode=speech` |
+| `GET /takes/{id}` | Read a take’s status and its audio URL once ready |
+| `GET /takes/{id}/audio` | Play or retrieve its WAV. Add `?download=true` for an attachment |
+| `DELETE /takes/{id}` | Discard a completed or failed take and remove its file |
+| `POST /voices` | Save an audition as a voice with `take_id` and `name` |
+| `POST /voices/clone` | Save a clone from multipart fields `audio` (WAV), `name`, reviewed `transcript`, and optional `language` |
+| `GET /voices` | List saved voices |
+| `GET /voices/{id}` | Read a saved voice and its reference audio URL |
+| `GET /voices/{id}/audio` | Retrieve the reference WAV |
+| `DELETE /voices/{id}` | Delete a voice and its reference WAV |
+
+For example, queue an audition with:
+
+```sh
+curl -i http://127.0.0.1:8765/api/v1/designs \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"Warm, low voice with a light London accent and a steady conversational pace.","text":"The city was quiet when we set out. By the time we reached the river, the whole sky had changed.","language":"english"}'
+```
+
+Generation returns HTTP `202` with a take ID and a `Location` header. Poll that URL until `status` is `ready` or `failed`. A ready take includes an `audio_url`, sample duration, generation time, and waveform peaks. Language defaults to `auto`. Explicit names are lowercase, such as `english` or `german`.
+API callers can pass `gender` as `male`, `female`, or `neutral`. Omit it to generate without a selector hint.
+
+VoiceGen uses [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS), [MLX Audio](https://github.com/Neywa-Labs/mlx-audio), and the locally bundled [Instrument Sans font](voicegen/web/fonts/instrument-sans-OFL.txt).

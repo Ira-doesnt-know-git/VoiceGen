@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#11131d">
+    <title>VoiceGen</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+    <script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+    <div class="shell">
+        <aside class="sidebar" aria-labelledby="library-title">
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                <span>VoiceGen</span>
+            </div>
+            <section class="library">
+                <h2 id="library-title">Saved voices <span id="voice-count">0</span></h2>
+                <div id="voice-library" class="voice-library"></div>
+            </section>
+            <footer class="model-status">
+                <span class="status-dot"></span>
+                <span id="model-status">Checking models</span>
+                <a href="/api/v1/openapi.json" target="_blank" rel="noopener">API</a>
+            </footer>
+        </aside>
+        <main>
+            <header class="topbar">
+                <nav class="tabs" role="tablist" aria-label="Workspace">
+                    <button id="design-tab" role="tab" aria-selected="true" aria-controls="design-panel" data-tab="design">
+                        <span data-icon="tune" aria-hidden="true"></span>Create Voice
+                    </button>
+                    <button id="clone-tab" role="tab" aria-selected="false" aria-controls="clone-panel" tabindex="-1" data-tab="clone">
+                        <span data-icon="clone" aria-hidden="true"></span>Clone Voice
+                    </button>
+                    <button id="speech-tab" role="tab" aria-selected="false" aria-controls="speech-panel" tabindex="-1" data-tab="speech">
+                        <span data-icon="mic" aria-hidden="true"></span>Generate Audio
+                    </button>
+                </nav>
+                <div class="local-status"><span data-icon="cpu" aria-hidden="true"></span>On device</div>
+            </header>
+            <div class="workspaces">
+                <div id="service-error" class="notice" role="status" hidden></div>
+                <div id="model-notice" class="notice" hidden></div>
+                <section id="design-panel" role="tabpanel" aria-labelledby="design-tab">
+                    <div class="workspace-heading">
+                        <h1>Create Voice</h1>
+                        <p>Describe a voice, audition a few takes, and save the one you want to use.</p>
+                    </div>
+                    <div class="workspace-grid">
+                        <form id="design-form" class="editor">
+                            <div class="editor-heading">
+                                <h2>Voice direction</h2>
+                                <div class="gender-field">
+                                    <label for="design-gender">Voice gender</label>
+                                    <select id="design-gender" name="gender" title="For auditions, the description takes precedence when it specifies gender.">
+                                        <option value="neutral" selected>Neutral</option>
+                                        <option value="male">Male</option>
+                                        <option value="female">Female</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="field">
+                                <div class="field-header">
+                                    <label for="design-prompt">What should the voice sound like?</label>
+                                    <div class="field-tools">
+                                        <button class="undo-draft" type="button" data-undo="description" aria-label="Undo voice description suggestion" hidden>Undo</button>
+                                        <button class="suggest" type="button" data-suggest="description" aria-label="Suggest voice description" disabled>
+                                            <span data-icon="wand" aria-hidden="true"></span><span class="suggest-label">Suggest</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <textarea id="design-prompt" name="prompt" maxlength="1500" required rows="5" placeholder="A low, warm voice with a light London accent. Speaks clearly and evenly, with a dry sense of humor."></textarea>
+                            </div>
+                            <div class="field">
+                                <div class="field-header">
+                                    <label for="design-text">Audition script</label>
+                                    <div class="field-tools">
+                                        <button class="undo-draft" type="button" data-undo="script" aria-label="Undo audition script suggestion" hidden>Undo</button>
+                                        <button class="suggest" type="button" data-suggest="script" aria-label="Suggest audition script" disabled>
+                                            <span data-icon="wand" aria-hidden="true"></span><span class="suggest-label">Suggest</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <textarea id="design-text" name="text" maxlength="350" required rows="3">The city was quiet when we set out. By the time we reached the river, the whole sky had changed.</textarea>
+                                <p class="field-note">The saved voice will use this recording as its reference.</p>
+                            </div>
+                            <p class="field-note suggestion-notice" hidden>Install the optional writing model to enable suggestions.</p>
+                            <div class="editor-actions">
+                                <div class="field language-field">
+                                    <label for="design-language">Language</label>
+                                    <select id="design-language" name="language"></select>
+                                </div>
+                                <button class="button primary" type="submit"><span data-icon="wave" aria-hidden="true"></span>Generate audition</button>
+                            </div>
+                        </form>
+                        <section class="takes-panel" aria-labelledby="auditions-title">
+                            <div class="section-heading">
+                                <h2 id="auditions-title">Auditions</h2>
+                                <span class="count" id="design-count">0 takes</span>
+                            </div>
+                            <div id="design-takes" class="takes"></div>
+                        </section>
+                    </div>
+                </section>
+                <section id="clone-panel" role="tabpanel" aria-labelledby="clone-tab" hidden>
+                    <div class="workspace-heading">
+                        <h1>Clone Voice</h1>
+                        <p>Save a voice from a recording and a transcript you’ve reviewed.</p>
+                    </div>
+                    <form id="clone-form" class="workspace-grid">
+                        <section class="editor" aria-labelledby="clone-sample-title">
+                            <h2 id="clone-sample-title">Reference audio</h2>
+                            <div class="field">
+                                <label for="clone-input">Input mode</label>
+                                <select id="clone-input">
+                                    <option value="upload">Upload WAV</option>
+                                    <option value="record">Record</option>
+                                </select>
+                            </div>
+                            <div id="clone-upload-fields" class="field">
+                                <label for="clone-file">WAV file</label>
+                                <input id="clone-file" type="file" accept=".wav,audio/wav,audio/x-wav">
+                            </div>
+                            <div id="clone-record-fields" class="field" hidden>
+                                <label for="clone-source">Recording source</label>
+                                <select id="clone-source">
+                                    <option value="microphone">Microphone</option>
+                                    <option value="system">System audio</option>
+                                </select>
+                                <p id="clone-system-help" class="field-note" hidden>Records the sound playing on your Mac. macOS may ask to allow VoiceGen Audio Recorder the first time.</p>
+                                <div class="capture-actions">
+                                    <button id="clone-record" class="button secondary" type="button"><span data-icon="mic" aria-hidden="true"></span><span id="clone-record-label">Start recording</span></button>
+                                    <span id="clone-record-time" class="metadata" hidden></span>
+                                </div>
+                            </div>
+                            <p class="field-note">Aim for 5–15 seconds of clear speech from one speaker. The maximum is 60 seconds.</p>
+                            <div id="clone-sample" class="field" hidden>
+                                <div class="field-header">
+                                    <span id="clone-sample-name"></span>
+                                    <button id="clone-discard" class="take-action discard" type="button">Discard sample</button>
+                                </div>
+                                <audio id="clone-playback" controls preload="metadata" aria-label="Preview reference audio"></audio>
+                            </div>
+                        </section>
+                        <section class="editor" aria-labelledby="clone-transcript-title">
+                            <h2 id="clone-transcript-title">Voice and transcript</h2>
+                            <div class="field">
+                                <label for="clone-name">Voice name</label>
+                                <input id="clone-name" name="name" required maxlength="80" placeholder="e.g. Documentary narrator">
+                            </div>
+                            <div class="field language-field">
+                                <label for="clone-language">Language</label>
+                                <select id="clone-language" name="language"></select>
+                            </div>
+                            <div class="field">
+                                <div class="field-header">
+                                    <label for="clone-transcript">Transcript</label>
+                                    <button id="clone-transcribe" type="button" class="button secondary" disabled>Auto-transcribe</button>
+                                </div>
+                                <textarea id="clone-transcript" name="transcript" rows="6" maxlength="4000" required placeholder="Enter exactly what is said in the reference, or use Auto-transcribe."></textarea>
+                                <p class="field-note">Check the words against the recording before saving.</p>
+                                <p id="clone-whisper-help" class="field-note" hidden>Install Whisper with <code>uv run --no-sync python -m voicegen.models whisper</code> to auto-transcribe.</p>
+                            </div>
+                            <div class="editor-actions clone-save">
+                                <button id="clone-save" class="button primary" type="submit" disabled>Save cloned voice</button>
+                            </div>
+                        </section>
+                    </form>
+                </section>
+                <section id="speech-panel" role="tabpanel" aria-labelledby="speech-tab" hidden>
+                    <div class="workspace-heading">
+                        <h1>Generate Audio</h1>
+                        <p>Choose a voice from your library and give it something to say.</p>
+                    </div>
+                    <div class="workspace-grid">
+                        <form id="speech-form" class="editor">
+                            <h2>Script</h2>
+                            <div class="field">
+                                <label for="speech-voice">Saved voice</label>
+                                <select id="speech-voice" name="voice_id" required></select>
+                            </div>
+                            <div class="field">
+                                <div class="field-header">
+                                    <label for="speech-text">Text to speak</label>
+                                    <div class="field-tools">
+                                        <button class="undo-draft" type="button" data-undo="speech" aria-label="Undo text suggestion" hidden>Undo</button>
+                                        <button class="suggest" type="button" data-suggest="speech" aria-label="Suggest text to speak" disabled>
+                                            <span data-icon="wand" aria-hidden="true"></span><span class="suggest-label">Suggest</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <textarea id="speech-text" name="text" maxlength="6000" required rows="9" placeholder="Write or paste your script here."></textarea>
+                            </div>
+                            <p class="field-note suggestion-notice" hidden>Install the optional writing model to enable suggestions.</p>
+                            <div class="editor-actions">
+                                <div class="field language-field">
+                                    <label for="speech-language">Language</label>
+                                    <select id="speech-language" name="language"></select>
+                                </div>
+                                <button class="button primary" type="submit"><span data-icon="wave" aria-hidden="true"></span>Generate audio</button>
+                            </div>
+                        </form>
+                        <section class="takes-panel" aria-labelledby="recordings-title">
+                            <div class="section-heading">
+                                <h2 id="recordings-title">Audio takes</h2>
+                                <span class="count" id="speech-count">0 takes</span>
+                            </div>
+                            <div id="speech-takes" class="takes"></div>
+                        </section>
+                    </div>
+                </section>
+            </div>
+        </main>
+    </div>
+    <dialog id="save-dialog" aria-labelledby="save-title">
+        <form id="save-form">
+            <h2 id="save-title">Save as voice</h2>
+            <div class="field">
+                <label for="save-name">Voice name</label>
+                <input id="save-name" name="name" maxlength="80" required placeholder="e.g. Night narrator">
+            </div>
+            <p id="save-error" class="field-error" role="alert" hidden></p>
+            <div class="dialog-actions">
+                <button class="button secondary" type="button" data-close>Cancel</button>
+                <button class="button primary" type="submit">Save voice</button>
+            </div>
+        </form>
+    </dialog>
+    <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
