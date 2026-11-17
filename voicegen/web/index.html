@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#11131d">
     <title>VoiceGen</title>
-    <link rel="stylesheet" href="/assets/styles.css">
-    <script type="module" src="/assets/app.js"></script>
+    <link rel="stylesheet" href="/assets/styles.css?v=take-copy">
+    <script type="module" src="/assets/app.js?v=take-copy"></script>
 </head>
 <body>
     <div class="shell">
@@ -88,6 +88,13 @@
                             </div>
                             <p class="field-note suggestion-notice" hidden>Install the optional writing model to enable suggestions.</p>
                             <div class="editor-actions">
+                                <div class="field model-field">
+                                    <label for="design-model">Model</label>
+                                    <select id="design-model" name="model">
+                                        <option value="qwen3-tts">Qwen3-TTS</option>
+                                        <option value="drama-3">Drama-3</option>
+                                    </select>
+                                </div>
                                 <div class="field language-field">
                                     <label for="design-language">Language</label>
                                     <select id="design-language" name="language"></select>
@@ -193,6 +200,10 @@
                                 <label for="speech-voice">Saved voice</label>
                                 <select id="speech-voice" name="voice_id" required></select>
                             </div>
+                            <div id="second-voice-field" class="field" hidden>
+                                <label for="speech-second-voice">Second voice</label>
+                                <select id="speech-second-voice" name="second_voice_id" disabled></select>
+                            </div>
                             <div class="field">
                                 <div class="field-header">
                                     <label for="speech-text">Text to speak</label>
@@ -204,9 +215,18 @@
                                     </div>
                                 </div>
                                 <textarea id="speech-text" name="text" maxlength="6000" required rows="9" placeholder="Write or paste your script here."></textarea>
+                                <p id="drama-delivery-help" class="field-note" hidden>Add delivery cues like <code>[whispers]</code> or <code>[laughs]</code> where they should happen.</p>
+                                <p id="drama-speaker-help" class="field-note" hidden>Start each line with <code>&lt;|speaker:0|&gt;</code> for the first voice or <code>&lt;|speaker:1|&gt;</code> for the second.</p>
                             </div>
                             <p class="field-note suggestion-notice" hidden>Install the optional writing model to enable suggestions.</p>
                             <div class="editor-actions">
+                                <div class="field model-field">
+                                    <label for="speech-model">Model</label>
+                                    <select id="speech-model" name="model">
+                                        <option value="qwen3-tts">Qwen3-TTS</option>
+                                        <option value="drama-3">Drama-3</option>
+                                    </select>
+                                </div>
                                 <div class="field language-field">
                                     <label for="speech-language">Language</label>
                                     <select id="speech-language" name="language"></select>
@@ -232,6 +252,11 @@
             <div class="field">
                 <label for="save-name">Voice name</label>
                 <input id="save-name" name="name" maxlength="80" required placeholder="e.g. Night narrator">
+            </div>
+            <div id="save-transcript-field" class="field" hidden>
+                <label for="save-transcript">Reference transcript</label>
+                <textarea id="save-transcript" name="transcript" rows="4" maxlength="4000" disabled></textarea>
+                <p class="field-note">Check that the transcript matches the words spoken in the audition.</p>
             </div>
             <p id="save-error" class="field-error" role="alert" hidden></p>
             <div class="dialog-actions">

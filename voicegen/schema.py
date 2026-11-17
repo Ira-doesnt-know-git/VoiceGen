@@ -8,6 +8,7 @@ Language = Literal[
     "japanese", "korean", "portuguese", "russian", "spanish",
 ]
 Mode = Literal["design", "speech"]
+SpeechModel = Literal["qwen3-tts", "drama-3"]
 VoiceGender = Literal["male", "female", "neutral"]
 TakeState = Literal["queued", "running", "ready", "failed"]
 SuggestionTarget = Literal["description", "script"]
@@ -22,17 +23,21 @@ class DesignRequest(RequestBody):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
     language: Language = "auto"
     gender: VoiceGender | None = None
+    model: SpeechModel = "qwen3-tts"
 
 
 class SpeechRequest(RequestBody):
     voice_id: UUID
+    second_voice_id: UUID | None = None
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=6000)]
     language: Language = "auto"
+    model: SpeechModel = "qwen3-tts"
 
 
 class SaveVoiceRequest(RequestBody):
     take_id: UUID
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    transcript: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)] | None = None
 
 
 class SuggestionRequest(RequestBody):
@@ -63,12 +68,15 @@ class SystemRecording(BaseModel):
 class Take(BaseModel):
     id: UUID
     mode: Mode
+    model: SpeechModel
     status: TakeState
     text: str
     language: Language
     prompt: str | None
     voice_id: UUID | None
     voice_name: str | None
+    second_voice_id: UUID | None = None
+    second_voice_name: str | None = None
     created_at: str
     duration_seconds: float | None
     generation_seconds: float | None
@@ -96,6 +104,7 @@ class ModelStatus(BaseModel):
 class Status(BaseModel):
     models: dict[str, ModelStatus]
     busy: bool
+    drama_model: ModelStatus
     suggestion_model: ModelStatus
     transcription_model: ModelStatus
     isolation_model: ModelStatus

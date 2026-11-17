@@ -98,6 +98,7 @@ textarea::placeholder, input::placeholder { color: #9297ad; opacity: 1; }
 select { height: 43px; }
 .editor-actions { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 13px; padding-top: 1px; }
 .language-field { min-width: 115px; }
+.model-field { min-width: 118px; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 43px; padding: 8px 13px; border: 1px solid transparent; border-radius: 8px; font-size: 13px; font-weight: 700; }
 .primary { background: var(--accent); color: var(--accent-ink); }
 .primary:hover:not(:disabled) { background: #dacdff; }
@@ -127,12 +128,15 @@ select { height: 43px; }
 .take-header, .take-actions { display: flex; align-items: center; gap: 9px; justify-content: space-between; }
 .take h3 { font-size: 14px; overflow-wrap: anywhere; font-weight: 650; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .take-header time { flex: none; }
-.take-text { margin-top: 5px; color: var(--muted); overflow-wrap: anywhere; font-size: 13px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.take-script { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 7px; margin-top: 5px; }
+.take-text { color: var(--muted); overflow-wrap: anywhere; font-size: 13px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .take-player { display: flex; align-items: center; gap: 11px; margin-top: 12px; padding: 7px; border-radius: 8px; background: var(--field); }
-.take-actions { justify-content: flex-end; margin-top: 9px; gap: 6px; }
+.take-actions { justify-content: flex-end; flex-wrap: wrap; margin-top: 9px; gap: 6px; }
+.take-model { margin-right: auto; color: var(--muted); font: 11px/1.5 var(--mono); }
 .take-action { padding: 4px 6px; border: 0; border-radius: 5px; color: var(--muted); background: transparent; font-size: 12px; text-decoration: none; }
 .take-action:hover { background: #292b40; color: var(--text); }
 .take-action.save { color: var(--accent); margin-right: auto; }
+.take-model + .take-action.save { margin-right: 0; }
 .take-action.discard:hover { color: var(--amber); }
 .icon-button { display: inline-grid; place-items: center; width: 27px; height: 29px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); }
 .icon-button:hover { background: #323149; color: var(--text); }

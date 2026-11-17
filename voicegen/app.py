@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from asyncio import get_running_loop
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -14,15 +15,15 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .direction import with_default_gender
-from .engine import EngineError, QwenEngine
+from .engine import DramaEngine, EngineError, QwenEngine
 from .isolation import DialogueIsolator
 from .models import (
-    ISOLATION_REPOSITORY, REPOSITORIES, ROOT, SUGGESTION_REPOSITORY, TRANSCRIPTION_REPOSITORY,
-    model_installed,
+    DRAMA_REPOSITORY, DRAMA_SETUP, ISOLATION_REPOSITORY, REPOSITORIES, ROOT, SUGGESTION_REPOSITORY,
+    TRANSCRIPTION_REPOSITORY, drama_installed, model_installed,
 )
 from .reference import WhisperTranscriber, read_reference, reference_wav
 from .schema import (
-    DesignRequest, Language, Mode, SaveVoiceRequest, SpeechRequest, Status, Suggestion,
+    DesignRequest, Language, Mode, SaveVoiceRequest, SpeechModel, SpeechRequest, Status, Suggestion,
     SuggestionRequest, SystemRecording, Take, Transcription, Voice,
 )
 from .storage import Library, StoreError
@@ -34,16 +35,18 @@ DATA = Path(os.environ.get("VOICEGEN_DATA_DIR", ROOT / ".data")).expanduser().re
 log = logging.getLogger(__name__)
 
 
-def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
+def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=DramaEngine) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         library = Library(data_dir)
         system_audio = None
+        drama = None
         try:
             app.state.library = library
             system_audio = SystemAudio(data_dir)
             app.state.system_audio = system_audio
             app.state.engine = engine_factory()
+            drama = app.state.drama = drama_factory()
             app.state.writer = Writer()
             app.state.transcriber = WhisperTranscriber()
             app.state.isolator = DialogueIsolator()
@@ -56,8 +59,12 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
                 yield
         finally:
             try:
-                if system_audio is not None:
-                    system_audio.close()
+                try:
+                    if drama is not None:
+                        drama.close()
+                finally:
+                    if system_audio is not None:
+                        system_audio.close()
             finally:
                 library.close()
 
@@ -86,12 +93,17 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
         try:
             started = perf_counter()
             library.start_take(identifier)
-            reference = None
-            if take["voice_id"]:
-                voice_id = take["voice_id"]
+            references = []
+            for voice_id in filter(None, (take["voice_id"], take["second_voice_id"])):
                 voice = library.voice(voice_id)
-                reference = (library.audio("voices", voice_id), voice["reference_text"])
-            duration, peaks = app.state.engine.synthesize(take, reference, temporary)
+                references.append((library.audio("voices", voice_id), voice["reference_text"]))
+            if take["model"] == "drama-3":
+                app.state.engine.unload()
+                duration, peaks = app.state.drama.synthesize(take, references, temporary)
+            else:
+                app.state.drama.close()
+                reference = references[0] if references else None
+                duration, peaks = app.state.engine.synthesize(take, reference, temporary)
             library.finish_take(identifier, temporary, duration, perf_counter() - started, peaks)
         except (EngineError, StoreError) as error:
             library.fail_take(identifier, str(error))
@@ -115,6 +127,16 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
 
     api = APIRouter(prefix="/api/v1")
 
+    def require_model(model: SpeechModel, qwen_kind: str) -> None:
+        if model == "drama-3":
+            if not drama_installed():
+                raise StoreError(503, DRAMA_SETUP)
+        elif not model_installed(qwen_kind):
+            name = "VoiceDesign" if qwen_kind == "design" else "Base"
+            raise StoreError(
+                503, f"{name} model is missing. Run: uv run --extra mlx python -m voicegen.models {qwen_kind}",
+            )
+
     @api.get("/status", response_model=Status)
     def status():
         return {
@@ -123,6 +145,7 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
                 for kind, repo in REPOSITORIES.items()
             },
             "busy": app.state.library.busy(),
+            "drama_model": {"repository": DRAMA_REPOSITORY, "installed": drama_installed()},
             "suggestion_model": {
                 "repository": SUGGESTION_REPOSITORY,
                 "installed": suggestions_available(),
@@ -212,19 +235,28 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
 
     @api.post("/designs", status_code=202, response_model=Take)
     def design(body: DesignRequest, response: Response):
-        if not model_installed("design"):
-            raise StoreError(503, "VoiceDesign model is missing. Run: uv run --extra mlx python -m voicegen.models design")
+        require_model(body.model, "design")
+        if body.model == "drama-3" and ("<|" in body.text or "<|" in body.prompt):
+            raise StoreError(422, "Use plain text and bracketed delivery cues for a Drama-3 audition.")
         take = enqueue(
             "design", prompt=with_default_gender(body.prompt, body.gender),
-            text=body.text, language=body.language,
+            text=body.text, language=body.language, model=body.model,
         )
         response.headers["Location"] = f"/api/v1/takes/{take['id']}"
         return take
 
     @api.post("/generations", status_code=202, response_model=Take)
     def generate(body: SpeechRequest, response: Response):
-        if not model_installed("base"):
-            raise StoreError(503, "Base model is missing. Run: uv run --extra mlx python -m voicegen.models base")
+        require_model(body.model, "base")
+        if body.model == "qwen3-tts" and body.second_voice_id:
+            raise StoreError(422, "Choose Drama-3 to use a second voice.")
+        if body.model == "drama-3":
+            speakers = set(re.findall(r"<\|speaker:(\d+)\|>", body.text))
+            allowed = {"0", "1"} if body.second_voice_id else {"0"}
+            if speakers - allowed:
+                raise StoreError(422, "Assign a saved voice to each speaker in your script.")
+            if body.second_voice_id and "1" not in speakers:
+                raise StoreError(422, "Mark the second voice’s lines with <|speaker:1|>.")
         take = enqueue("speech", **body.model_dump(mode="json"))
         response.headers["Location"] = f"/api/v1/takes/{take['id']}"
         return take
@@ -257,7 +289,7 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine) -> FastAPI:
 
     @api.post("/voices", status_code=201, response_model=Voice)
     def save_voice(body: SaveVoiceRequest):
-        return app.state.library.save_voice(str(body.take_id), body.name)
+        return app.state.library.save_voice(str(body.take_id), body.name, body.transcript)
 
     @api.post("/voices/clone", status_code=201, response_model=Voice)
     def clone_voice(

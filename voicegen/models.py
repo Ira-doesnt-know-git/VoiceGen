@@ -12,11 +12,24 @@ REPOSITORIES = {
 SUGGESTION_REPOSITORY = "mlx-community/Qwen3.5-4B-4bit"
 TRANSCRIPTION_REPOSITORY = "mlx-community/whisper-large-v3-turbo-asr-8bit"
 ISOLATION_REPOSITORY = "starkdmi/MossFormer2-SE"
+DRAMA_REPOSITORY = "mlx-community/fish-audio-drama-3-4bit"
+DRAMA_HOME = Path.home() / "Desktop" / "Drama3_Tests"
+DRAMA_PYTHON = Path(os.environ.get("VOICEGEN_DRAMA3_PYTHON", DRAMA_HOME / ".venv/bin/python")).expanduser()
+DRAMA_MODEL = Path(os.environ.get("VOICEGEN_DRAMA3_MODEL_DIR", DRAMA_HOME / ".models/drama-3-4bit")).expanduser()
+DRAMA_FILES = (
+    "config.json", "tokenizer.json", "codec.safetensors",
+    *(f"model-{index:05d}.safetensors" for index in range(1, 7)),
+)
+DRAMA_SETUP = "Set up the local Drama-3 runtime as described in the VoiceGen README."
 MODEL_REPOSITORIES = {
     **REPOSITORIES, "suggest": SUGGESTION_REPOSITORY, "whisper": TRANSCRIPTION_REPOSITORY,
     "isolate": ISOLATION_REPOSITORY,
 }
 MODEL_LOAD_LOCK = Lock()
+
+
+def drama_installed() -> bool:
+    return os.access(DRAMA_PYTHON, os.X_OK) and all((DRAMA_MODEL / name).is_file() for name in DRAMA_FILES)
 
 
 def model_path(kind: str) -> Path:

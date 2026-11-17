@@ -17,6 +17,7 @@ const $ = (selector) => document.querySelector(selector);
 const languages = ["Auto", "Chinese", "English", "French", "German", "Italian", "Japanese", "Korean", "Portuguese", "Russian", "Spanish"];
 const dateFormat = new Intl.DateTimeFormat(undefined, {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"});
 const state = { mode: "design", voices: [], takes: [], status: null, selectedVoice: "" };
+const modelNames = { "qwen3-tts": "Qwen3-TTS", "drama-3": "Drama-3" };
 const takeRows = new Map();
 const suggestionFields = {
     description: {
@@ -98,19 +99,37 @@ function paintModelStatus() {
         : "Checking models";
     $(".model-status").classList.toggle("ready", count === 2);
     const currentModel = {design: "design", speech: "base"}[state.mode];
-    const missing = state.status && currentModel && !state.status.models[currentModel].installed;
+    const drama = currentModel && $(`#${state.mode}-model`).value === "drama-3";
+    const missing = state.status && currentModel && !modelReady(state.mode, currentModel);
     const notice = $("#model-notice");
     notice.hidden = !missing;
-    if (missing) {
+    if (missing && drama) {
+        notice.textContent = "Drama-3 setup is missing. See the Drama-3 setup instructions in the VoiceGen README.";
+    } else if (missing) {
         const modelName = currentModel === "design" ? "VoiceDesign" : "Base";
         notice.replaceChildren(
             document.createTextNode(`Install the ${modelName} model with `),
             element("code", "", `uv run --extra mlx python -m voicegen.models ${currentModel}`),
         );
     }
+    updateDramaControls();
     updateSubmitButtons();
     updateSuggestionButtons();
     clone.updateStatus(state.status);
+}
+
+function modelReady(mode, qwenKind) {
+    return $(`#${mode}-model`).value === "drama-3"
+        ? state.status?.drama_model?.installed : state.status?.models[qwenKind]?.installed;
+}
+
+function updateDramaControls() {
+    const drama = $("#speech-model").value === "drama-3";
+    const secondVoice = $("#speech-second-voice");
+    $("#second-voice-field").hidden = !drama;
+    secondVoice.disabled = !drama || !state.voices.length;
+    $("#drama-delivery-help").hidden = !drama;
+    $("#drama-speaker-help").hidden = !drama || !secondVoice.value;
 }
 
 function updateSubmitButtons() {
@@ -118,7 +137,7 @@ function updateSubmitButtons() {
         const form = $(`#${mode}-form`);
         form.querySelector("button[type=submit]").disabled =
             form.dataset.pending === "true" ||
-            !state.status?.models[model].installed ||
+            !modelReady(mode, model) ||
             (mode === "speech" && !state.selectedVoice);
     }
 }
@@ -324,17 +343,22 @@ function updateLibrary() {
     updateSuggestionButtons();
     const list = $("#voice-library");
     const voiceSelect = $("#speech-voice");
+    const secondVoice = $("#speech-second-voice");
+    const secondValue = secondVoice.value;
     $("#voice-count").textContent = state.voices.length;
     voiceSelect.replaceChildren();
+    secondVoice.replaceChildren(new Option("None", ""));
     if (!state.voices.length) {
         list.replaceChildren(element("p", "library-empty", "Save an audition to add your first voice."));
         voiceSelect.add(new Option("No saved voices yet", ""));
         voiceSelect.disabled = true;
+        updateDramaControls();
         return;
     }
     list.replaceChildren();
     for (const voice of state.voices) {
         voiceSelect.add(new Option(voice.name, voice.id));
+        secondVoice.add(new Option(voice.name, voice.id));
         const row = element("div", "voice-row");
         row.classList.toggle("selected", state.selectedVoice === voice.id);
         const choose = element("button", "voice-choice");
@@ -367,13 +391,15 @@ function updateLibrary() {
     }
     voiceSelect.value = state.selectedVoice;
     voiceSelect.disabled = false;
+    if (state.voices.some(({id}) => id === secondValue)) secondVoice.value = secondValue;
+    updateDramaControls();
     syncPlaybackState();
 }
 
 function takeCard(take) {
     const node = element("article", "take");
     const header = element("div", "take-header");
-    const headline = take.mode === "design" ? take.prompt : take.voice_name;
+    const headline = take.mode === "design" ? take.prompt : [take.voice_name, take.second_voice_name].filter(Boolean).join(" / ");
     header.append(element("h3", "", headline || "Audio take"));
     if (take.status === "ready") {
         const timestamp = element("time", "metadata", dateFormat.format(new Date(take.created_at)));
@@ -384,7 +410,16 @@ function takeCard(take) {
         const labels = { queued: "Queued", running: "Generating", failed: "Failed" };
         header.append(element("span", `take-state ${take.status}`, labels[take.status]));
     }
-    node.append(header, element("p", "take-text", take.text));
+    const script = element("div", "take-script");
+    script.append(element("p", "take-text", take.text), iconButton("", "clone", "Copy text", async () => {
+        try {
+            await navigator.clipboard.writeText(take.text);
+            notify("Text copied.");
+        } catch {
+            notify("Could not copy the take text.", true);
+        }
+    }));
+    node.append(header, script);
     if (take.error) node.append(element("p", "field-error", take.error));
 
     const row = { node, take, canvas: null };
@@ -416,6 +451,7 @@ function takeCard(take) {
 
     if (take.status === "ready" || take.status === "failed") {
         const actions = element("div", "take-actions");
+        actions.append(element("span", "take-model", modelNames[take.model] ?? modelNames["qwen3-tts"]));
         if (take.mode === "design" && take.status === "ready") {
             const save = element("button", "take-action save", "Save as voice");
             save.type = "button";
@@ -423,6 +459,12 @@ function takeCard(take) {
                 saveTarget = take.id;
                 $("#save-form").reset();
                 $("#save-error").hidden = true;
+                const drama = take.model === "drama-3";
+                const transcript = $("#save-transcript");
+                $("#save-transcript-field").hidden = !drama;
+                transcript.disabled = !drama;
+                transcript.required = drama;
+                if (drama) transcript.value = take.text.replace(/\[[^\]]*\]\s*/g, "").trim();
                 $("#save-dialog").showModal();
             });
             actions.append(save);
@@ -540,6 +582,11 @@ $("#speech-voice").addEventListener("change", (event) => {
     updateSubmitButtons();
 });
 
+$("#speech-second-voice").addEventListener("change", updateDramaControls);
+for (const mode of ["design", "speech"]) {
+    $(`#${mode}-model`).addEventListener("change", paintModelStatus);
+}
+
 for (const [mode, route] of [["design", "/designs"], ["speech", "/generations"]]) {
     const form = $(`#${mode}-form`);
     form.addEventListener("submit", async (event) => {
@@ -548,8 +595,10 @@ for (const [mode, route] of [["design", "/designs"], ["speech", "/generations"]]
         form.dataset.pending = "true";
         updateSubmitButtons();
         try {
+            const body = Object.fromEntries(new FormData(form));
+            if (!body.second_voice_id) delete body.second_voice_id;
             const take = await api(route, {
-                method: "POST", body: Object.fromEntries(new FormData(form)),
+                method: "POST", body,
             });
             if (!state.takes.some((item) => item.id === take.id)) {
                 state.takes.unshift(take);
@@ -582,7 +631,7 @@ $("#save-form").addEventListener("submit", async (event) => {
     errorBox.hidden = true;
     try {
         const voice = await api("/voices", {
-            method: "POST", body: { take_id: saveTarget, name: $("#save-name").value },
+            method: "POST", body: { take_id: saveTarget, ...Object.fromEntries(new FormData(form)) },
         });
         addSavedVoice(voice);
         $("#save-dialog").close();

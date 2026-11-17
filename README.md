@@ -1,6 +1,6 @@
 # VoiceGen
 
-VoiceGen is a local browser app for designing voices with Qwen3-TTS and generating new audio from saved voices. It runs on Apple Silicon through MLX. The browser, API, and inference engine all run on the Mac.
+VoiceGen is a local browser app for designing voices and generating new audio from saved voices with Qwen3-TTS or Drama-3. It runs on Apple Silicon through MLX. The browser, API, and inference engines all run on the Mac.
 
 ## Run
 
@@ -21,7 +21,15 @@ uv sync --locked --extra mlx
 uv run --no-sync python -m voicegen.models
 ```
 
-Pass `design` or `base` to download or repair just one model. VoiceGen can run offline after setup. The first request for each model loads it into memory. The server keeps both models warm and processes one take at a time.
+Pass `design` or `base` to download or repair just one model. VoiceGen can run offline after setup. The server processes one take at a time and loads each engine on demand. Switching between Qwen and Drama-3 releases the previous engine's models.
+
+### Drama-3 setup
+
+VoiceGen reuses the 4-bit weights and Python environment from `~/Desktop/Drama3_Tests`. VoiceGen launches its own worker, so only its server needs to be running. Built with Fish Audio. [Model weights](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) · [Fish Audio Community License](https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE)
+
+For a different installation, set `VOICEGEN_DRAMA3_PYTHON` to the Python executable in a separate environment with `mlx-audio==0.6.5`. Set `VOICEGEN_DRAMA3_MODEL_DIR` to the directory containing the 4-bit weights. Restart VoiceGen after changing these paths.
+
+### Optional tools
 
 To enable the **Suggest** wands, install the optional Qwen3.5 4B writing model. The 4-bit MLX weights and tokenizer add about 3.1 GB. The model loads on first use, then stays warm.
 
@@ -47,6 +55,10 @@ uv run --no-sync python -m voicegen.models isolate
 1. In **Create Voice**, write a voice description and generate one or more takes from the audition script. Play them and save your favorite as a named voice.
 2. In **Generate Audio**, choose a saved voice and enter new text. Each completed take has playback, waveform seeking, WAV download, and discard controls.
 3. **Discard** removes the take and its WAV. A saved voice owns a separate copy of the audition, so you can discard the audition and still use the template. Deleting a saved voice leaves previously generated speech available.
+
+The **Model** selector in Create Voice and Generate Audio defaults to Qwen3-TTS. Each take shows the model that generated it. Both models use the same voice library. Drama-3 auditions use experimental casting from a text description. Review the transcript when saving one as a voice.
+
+In **Generate Audio**, Drama-3 follows the script's language and accepts delivery cues such as `[whispers]` and `[laughs]`. To make a dialogue, select a second saved voice and prefix the lines with `<|speaker:0|>` or `<|speaker:1|>`.
 
 The **Suggest** wand on either Create Voice field drafts from the other field and the selected language. Voice direction is written in English. Audition scripts use the selected speech language, with Auto inferring it from the source. Drafts are editable, and **Undo** restores the previous field value.
 
@@ -83,13 +95,13 @@ The browser uses the same API as scripts and potential MCP clients. All routes b
 | `POST /system-recordings/{id}/stop` | Finish the capture and prepare the WAV |
 | `DELETE /system-recordings/{id}` | Cancel or discard the temporary recording |
 | `POST /suggestions` | Draft text locally from `target` (`description` or `script`), `source`, and optional `language`. Descriptions accept optional `gender`. Scripts accept optional `reference_text` for voice and language context. Returns `text` and `model` |
-| `POST /designs` | Queue an audition with `prompt`, audition `text`, and optional `language` and `gender` |
-| `POST /generations` | Queue speech with `voice_id`, `text` and optional `language` |
+| `POST /designs` | Queue an audition with `prompt`, `text`, and optional `language`, `gender`, and `model` |
+| `POST /generations` | Queue speech with `voice_id`, `text`, and optional `language` and `model`. Drama-3 also accepts `second_voice_id` for dialogue |
 | `GET /takes` | List takes, optionally filtered by `?mode=design` or `?mode=speech` |
 | `GET /takes/{id}` | Read a take’s status and its audio URL once ready |
 | `GET /takes/{id}/audio` | Play or retrieve its WAV. Add `?download=true` for an attachment |
 | `DELETE /takes/{id}` | Discard a completed or failed take and remove its file |
-| `POST /voices` | Save an audition as a voice with `take_id` and `name` |
+| `POST /voices` | Save an audition as a voice with `take_id`, `name`, and optional reviewed `transcript` |
 | `POST /voices/clone` | Save a clone from multipart fields `audio` (WAV), `name`, reviewed `transcript`, and optional `language` |
 | `GET /voices` | List saved voices |
 | `GET /voices/{id}` | Read a saved voice and its reference audio URL |
@@ -104,7 +116,7 @@ curl -i http://127.0.0.1:8765/api/v1/designs \
   -d '{"prompt":"Warm, low voice with a light London accent and a steady conversational pace.","text":"The city was quiet when we set out. By the time we reached the river, the whole sky had changed.","language":"english"}'
 ```
 
-Generation returns HTTP `202` with a take ID and a `Location` header. Poll that URL until `status` is `ready` or `failed`. A ready take includes an `audio_url`, sample duration, generation time, and waveform peaks. Language defaults to `auto`. Explicit names are lowercase, such as `english` or `german`.
+Generation returns HTTP `202` with a take ID and a `Location` header. Poll that URL until `status` is `ready` or `failed`. A ready take includes an `audio_url`, sample duration, generation time, waveform peaks, and the model used. Pass `model: "drama-3"` to select Drama-3. The default is `"qwen3-tts"`, including takes created before model selection was added. Language defaults to `auto`. Explicit names are lowercase, such as `english` or `german`.
 API callers can pass `gender` as `male`, `female`, or `neutral`. Omit it to generate without a selector hint.
 
 VoiceGen uses [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS), [MLX Audio](https://github.com/Neywa-Labs/mlx-audio), and the locally bundled [Instrument Sans font](voicegen/web/fonts/instrument-sans-OFL.txt).

@@ -1,10 +1,15 @@
+import json
+import logging
 import os
 import platform
 import re
+import subprocess
 import wave
 from pathlib import Path
 
-from .models import MODEL_LOAD_LOCK, model_installed, model_path
+from .models import DRAMA_MODEL, DRAMA_PYTHON, DRAMA_SETUP, MODEL_LOAD_LOCK, drama_installed, model_installed, model_path
+
+log = logging.getLogger(__name__)
 
 
 def speech_sections(text: str):
@@ -23,6 +28,13 @@ def speech_sections(text: str):
 
 class EngineError(Exception):
     pass
+
+
+def waveform_peaks(audio) -> list[float]:
+    import numpy as np
+
+    peaks = np.array([np.max(np.abs(chunk)) for chunk in np.array_split(audio, min(72, audio.size))])
+    return np.round(peaks / peaks.max(), 3).tolist()
 
 
 class QwenEngine:
@@ -44,6 +56,13 @@ class QwenEngine:
                     raise EngineError("Install MLX Audio with: uv sync --extra mlx") from error
                 self.loaded[kind] = load_model(model_path(kind))
         return self.loaded[kind]
+
+    def unload(self) -> None:
+        if self.loaded:
+            import mlx.core as mx
+
+            self.loaded.clear()
+            mx.clear_cache()
 
     def synthesize(self, take: dict, reference: tuple[Path, str] | None, output: Path) -> tuple[float, list[float]]:
         is_design = take["mode"] == "design"
@@ -84,6 +103,70 @@ class QwenEngine:
             wav.setsampwidth(2)
             wav.setframerate(sample_rate)
             wav.writeframes(pcm.tobytes())
-        peaks = np.array([np.max(np.abs(chunk)) for chunk in np.array_split(audio, min(72, audio.size))])
-        peaks = np.round(peaks / peaks.max(), 3).tolist()
-        return audio.size / sample_rate, peaks
+        return audio.size / sample_rate, waveform_peaks(audio)
+
+
+class DramaEngine:
+    def __init__(self) -> None:
+        self.process = None
+
+    def start(self) -> subprocess.Popen:
+        if self.process is not None and self.process.poll() is None:
+            return self.process
+        self.close()
+        if not drama_installed():
+            raise EngineError(DRAMA_SETUP)
+        env = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
+        try:
+            self.process = subprocess.Popen(
+                [str(DRAMA_PYTHON.absolute()), "-I", "-u", str(Path(__file__).with_name("drama_worker.py")),
+                 str(DRAMA_MODEL.absolute())],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env,
+            )
+        except OSError as error:
+            log.exception("Could not start the Drama-3 worker")
+            raise EngineError(DRAMA_SETUP) from error
+        return self.process
+
+    def close(self) -> None:
+        process, self.process = self.process, None
+        if process is None:
+            return
+        try:
+            process.stdin.close()
+        except BrokenPipeError:
+            pass
+        process.stdout.close()
+        try:
+            process.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+    def synthesize(self, take: dict, references: list[tuple[Path, str]], output: Path) -> tuple[float, list[float]]:
+        import numpy as np
+
+        process = self.start()
+        request = {
+            "text": take["text"], "description": take["prompt"],
+            "voices": [(str(audio), transcript) for audio, transcript in references],
+            "output": str(output),
+        }
+        try:
+            process.stdin.write(json.dumps(request) + "\n")
+            process.stdin.flush()
+            result = json.loads(process.stdout.readline())
+        except (OSError, ValueError) as error:
+            self.close()
+            raise EngineError("The Drama-3 worker stopped. Check the VoiceGen server log and retry.") from error
+        if result.get("error"):
+            raise EngineError(result["error"])
+
+        with wave.open(str(output), "rb") as wav:
+            sample_rate = wav.getframerate()
+            audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32)
+        return audio.size / sample_rate, waveform_peaks(audio)

@@ -1,5 +1,6 @@
 import fcntl
 import json
+import re
 import shutil
 import sqlite3
 from contextlib import contextmanager
@@ -41,7 +42,9 @@ class Library:
                 CREATE TABLE IF NOT EXISTS takes (
                     id TEXT PRIMARY KEY, mode TEXT NOT NULL, status TEXT NOT NULL,
                     text TEXT NOT NULL, language TEXT NOT NULL, prompt TEXT,
-                    voice_id TEXT, voice_name TEXT, created_at TEXT NOT NULL,
+                    model TEXT NOT NULL DEFAULT 'qwen3-tts',
+                    voice_id TEXT, voice_name TEXT, second_voice_id TEXT, second_voice_name TEXT,
+                    created_at TEXT NOT NULL,
                     duration_seconds REAL, generation_seconds REAL, waveform TEXT, error TEXT
                 );
                 CREATE TABLE IF NOT EXISTS voices (
@@ -50,6 +53,15 @@ class Library:
                     created_at TEXT NOT NULL, duration_seconds REAL NOT NULL
                 );
             """)
+            columns = {row["name"] for row in self.db.execute("PRAGMA table_info(takes)")}
+            with self.db:
+                self.db.execute("BEGIN")
+                if "model" not in columns:
+                    self.db.execute("ALTER TABLE takes ADD COLUMN model TEXT NOT NULL DEFAULT 'qwen3-tts'")
+                if "second_voice_id" not in columns:
+                    self.db.execute("ALTER TABLE takes ADD COLUMN second_voice_id TEXT")
+                if "second_voice_name" not in columns:
+                    self.db.execute("ALTER TABLE takes ADD COLUMN second_voice_name TEXT")
             self.recover()
         except BaseException:
             if hasattr(self, "db"):
@@ -140,14 +152,25 @@ class Library:
                 raise StoreError(404, "Saved voice not found.")
             return self.voice_payload(row)
 
-    def queue_take(self, mode: str, text: str, language: str, prompt=None, voice_id=None) -> dict:
+    def queue_take(
+        self, mode: str, text: str, language: str, prompt=None, voice_id=None,
+        model="qwen3-tts", second_voice_id=None,
+    ) -> dict:
         identifier = str(uuid4())
         with self.transaction() as db:
             voice = self.voice(voice_id) if voice_id else None
+            second_voice = self.voice(second_voice_id) if second_voice_id else None
             db.execute("""
-                INSERT INTO takes (id, mode, status, text, language, prompt, voice_id, voice_name, created_at)
-                VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?)
-            """, (identifier, mode, text, language, prompt, voice_id, voice["name"] if voice else None, now()))
+                INSERT INTO takes (
+                    id, mode, status, text, language, prompt, model,
+                    voice_id, voice_name, second_voice_id, second_voice_name, created_at
+                )
+                VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                identifier, mode, text, language, prompt, model,
+                voice_id, voice["name"] if voice else None,
+                second_voice_id, second_voice["name"] if second_voice else None, now(),
+            ))
             return self.take(identifier)
 
     def busy(self) -> bool:
@@ -177,13 +200,19 @@ class Library:
         with self.transaction() as db:
             db.execute("UPDATE takes SET status = 'failed', error = ? WHERE id = ?", (error, identifier))
 
-    def save_voice(self, take_id: str, name: str) -> dict:
+    def save_voice(self, take_id: str, name: str, transcript: str | None = None) -> dict:
         with self.lock:
             take = self.take(take_id)
             if take["status"] != "ready" or take["mode"] != "design":
                 raise StoreError(409, "Save a completed voice audition to create a template.")
+            if transcript is None:
+                transcript = take["text"]
+                if take["model"] == "drama-3":
+                    transcript = re.sub(r"\[[^\]]*\]\s*", "", transcript).strip()
+            if not transcript:
+                raise StoreError(422, "Enter the words spoken in the audition.")
             return self.save_reference(
-                name, take["text"], take["language"], take["duration_seconds"],
+                name, transcript, take["language"], take["duration_seconds"],
                 self.audio("takes", take_id), prompt=take["prompt"],
             )
 
@@ -227,8 +256,9 @@ class Library:
         with self.transaction() as db:
             self.voice(identifier)
             active = db.execute("""
-                SELECT 1 FROM takes WHERE voice_id = ? AND status IN ('queued', 'running') LIMIT 1
-            """, (identifier,)).fetchone()
+                SELECT 1 FROM takes
+                WHERE (voice_id = ? OR second_voice_id = ?) AND status IN ('queued', 'running') LIMIT 1
+            """, (identifier, identifier)).fetchone()
             if active:
                 raise StoreError(409, "This voice is generating audio. Try again when it finishes.")
             self.wav("voices", identifier).unlink(missing_ok=True)
