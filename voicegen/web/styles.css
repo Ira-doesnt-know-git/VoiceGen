@@ -128,6 +128,8 @@ select { height: 43px; }
 .take-header, .take-actions { display: flex; align-items: center; gap: 9px; justify-content: space-between; }
 .take h3 { font-size: 14px; overflow-wrap: anywhere; font-weight: 650; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .take-header time { flex: none; }
+.take-progress { display: flex; flex: none; align-items: center; gap: 5px; }
+.cancel-take:hover { color: var(--amber); }
 .take-script { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 7px; margin-top: 5px; }
 .take-text { color: var(--muted); overflow-wrap: anywhere; font-size: 13px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .take-player { display: flex; align-items: center; gap: 11px; margin-top: 12px; padding: 7px; border-radius: 8px; background: var(--field); }

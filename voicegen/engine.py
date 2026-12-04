@@ -4,10 +4,12 @@ import os
 import platform
 import re
 import subprocess
+import sys
 import wave
 from pathlib import Path
+from threading import RLock
 
-from .models import DRAMA_MODEL, DRAMA_PYTHON, DRAMA_SETUP, MODEL_LOAD_LOCK, drama_installed, model_installed, model_path
+from .models import DRAMA_MODEL, DRAMA_PYTHON, DRAMA_SETUP, MODEL_LOAD_LOCK, ROOT, drama_installed, model_installed, model_path
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +30,20 @@ def speech_sections(text: str):
 
 class EngineError(Exception):
     pass
+
+
+def check_reference_memory(model: str, duration_seconds: float) -> None:
+    # The installed codecs materialize a dense attention mask before downsampling.
+    # These frame rates follow the encoder strides. Two bytes per entry is a lower bound.
+    frame_rate = 44100 / 512 if model == "drama-3" else 24000 / (8 * 6 * 5 * 4)
+    frames = int(duration_seconds * frame_rate)
+    memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    if frames * frames * 2 > memory:
+        name = "Drama-3" if model == "drama-3" else "Qwen3-TTS"
+        raise EngineError(
+            f"{name} cannot process this full reference on this Mac. "
+            "Its audio encoder alone needs more memory than is installed. Try a shorter reference."
+        )
 
 
 def waveform_peaks(audio) -> list[float]:
@@ -106,26 +122,35 @@ class QwenEngine:
         return audio.size / sample_rate, waveform_peaks(audio)
 
 
-class DramaEngine:
-    def __init__(self) -> None:
+class WorkerEngine:
+    def __init__(self, model: str = "qwen3-tts") -> None:
+        self.model = model
         self.process = None
+        self.lock = RLock()
+        self.active_cancel = None
 
     def start(self) -> subprocess.Popen:
         if self.process is not None and self.process.poll() is None:
             return self.process
         self.close()
-        if not drama_installed():
-            raise EngineError(DRAMA_SETUP)
+        if self.model == "drama-3":
+            if not drama_installed():
+                raise EngineError(DRAMA_SETUP)
+            command = [
+                str(DRAMA_PYTHON.absolute()), "-I", "-u",
+                str(Path(__file__).with_name("drama_worker.py")), str(DRAMA_MODEL.absolute()),
+            ]
+        else:
+            command = [sys.executable, "-u", "-m", "voicegen.qwen_worker"]
         env = {**os.environ, "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
         try:
             self.process = subprocess.Popen(
-                [str(DRAMA_PYTHON.absolute()), "-I", "-u", str(Path(__file__).with_name("drama_worker.py")),
-                 str(DRAMA_MODEL.absolute())],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env,
+                command, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                text=True, encoding="utf-8", env=env,
             )
         except OSError as error:
-            log.exception("Could not start the Drama-3 worker")
-            raise EngineError(DRAMA_SETUP) from error
+            log.exception("Could not start the %s worker", self.model)
+            raise EngineError(f"Could not start {self.model}. Check the VoiceGen server log.") from error
         return self.process
 
     def close(self) -> None:
@@ -147,13 +172,30 @@ class DramaEngine:
                 process.kill()
                 process.wait()
 
-    def synthesize(self, take: dict, references: list[tuple[Path, str]], output: Path) -> tuple[float, list[float]]:
+    def unload(self) -> None:
+        self.close()
+
+    def cancel(self, cancelled) -> None:
+        with self.lock:
+            process = self.process
+            if self.active_cancel is cancelled and process is not None and process.poll() is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+
+    def synthesize(self, take: dict, reference, output: Path, cancelled=None) -> tuple[float, list[float]]:
         import numpy as np
 
-        process = self.start()
+        references = reference if self.model == "drama-3" else ([reference] if reference else [])
+        with self.lock:
+            if cancelled is not None and cancelled.is_set():
+                raise EngineError("Generation cancelled.")
+            process = self.start()
+            self.active_cancel = cancelled
         request = {
-            "text": take["text"], "description": take["prompt"],
-            "voices": [(str(audio), transcript) for audio, transcript in references],
+            "take": take,
+            "references": [(str(audio), transcript) for audio, transcript in references],
             "output": str(output),
         }
         try:
@@ -162,7 +204,10 @@ class DramaEngine:
             result = json.loads(process.stdout.readline())
         except (OSError, ValueError) as error:
             self.close()
-            raise EngineError("The Drama-3 worker stopped. Check the VoiceGen server log and retry.") from error
+            raise EngineError(f"The {self.model} worker stopped. Check the VoiceGen server log and retry.") from error
+        finally:
+            with self.lock:
+                self.active_cancel = None
         if result.get("error"):
             raise EngineError(result["error"])
 
@@ -170,3 +215,8 @@ class DramaEngine:
             sample_rate = wav.getframerate()
             audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32)
         return audio.size / sample_rate, waveform_peaks(audio)
+
+
+class DramaEngine(WorkerEngine):
+    def __init__(self) -> None:
+        super().__init__("drama-3")

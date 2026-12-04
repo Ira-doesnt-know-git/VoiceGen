@@ -1,4 +1,4 @@
-const MAX_BYTES = 48 * 1024 * 1024;
+const ISOLATION_LIMIT = 60;
 const RECORD_LIMIT = 59000;
 const SAMPLE_RATE = 24000;
 
@@ -79,7 +79,9 @@ export function setupClone({api, notify, onSaved}) {
         element("isolate-actions").hidden = Boolean(isolatedSample);
         element("isolate-help").hidden = !modelStatusKnown || isolationInstalled;
         isolateButton.textContent = pending === "isolating" ? "Isolating voice…" : "Isolate voice";
-        isolateButton.disabled = !sample || !isolationInstalled || Boolean(pending);
+        const isolationTooLong = sample && preview.duration > ISOLATION_LIMIT;
+        isolateButton.disabled = !sample || !isolationInstalled || Boolean(pending) || Boolean(isolationTooLong);
+        element("isolate-limit").hidden = !isolationTooLong || !isolationInstalled;
         element("use-isolated").disabled = Boolean(pending);
         element("discard-isolated").disabled = Boolean(pending);
         element("whisper-help").hidden = !modelStatusKnown || whisperInstalled;
@@ -293,8 +295,8 @@ export function setupClone({api, notify, onSaved}) {
     fileInput.addEventListener("change", () => {
         const file = fileInput.files[0];
         if (!file) return;
-        if (!file.size || file.size > MAX_BYTES) {
-            notify("Choose a WAV file under 48 MiB.", true);
+        if (!file.size) {
+            notify("Choose a nonempty WAV file.", true);
             fileInput.value = "";
             return;
         }
@@ -305,6 +307,7 @@ export function setupClone({api, notify, onSaved}) {
         setSample(null);
     });
     preview.addEventListener("play", () => isolatedPreview.pause());
+    preview.addEventListener("durationchange", paint);
     isolatedPreview.addEventListener("play", () => preview.pause());
     isolateButton.addEventListener("click", async () => {
         const data = new FormData();

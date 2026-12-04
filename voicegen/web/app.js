@@ -1,4 +1,4 @@
-import {setupClone} from "./clone.js";
+import {setupClone} from "./clone.js?v=long-reference";
 
 const icons = {
     tune: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
@@ -11,6 +11,7 @@ const icons = {
     pause: '<path d="M9 5v14m6-14v14" stroke-width="3"/>',
     trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v6m4-6v6"/>',
     arrow: '<path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/>',
+    close: '<path d="m6 6 12 12M6 18 18 6"/>',
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -396,6 +397,20 @@ function updateLibrary() {
     syncPlaybackState();
 }
 
+async function discardTake(take, button) {
+    button.disabled = true;
+    try {
+        await api(`/takes/${take.id}`, {method: "DELETE"});
+        releaseAudio(take.id);
+        state.takes = state.takes.filter((item) => item.id !== take.id);
+        updateTakes();
+        await refresh();
+    } catch (error) {
+        notify(error.message, true);
+        button.disabled = false;
+    }
+}
+
 function takeCard(take) {
     const node = element("article", "take");
     const header = element("div", "take-header");
@@ -408,7 +423,13 @@ function takeCard(take) {
         header.append(timestamp);
     } else {
         const labels = { queued: "Queued", running: "Generating", failed: "Failed" };
-        header.append(element("span", `take-state ${take.status}`, labels[take.status]));
+        const progress = element("div", "take-progress");
+        progress.append(element("span", `take-state ${take.status}`, labels[take.status]));
+        if (take.status === "queued" || take.status === "running") {
+            const label = take.status === "queued" ? "Remove from queue" : "Cancel generation";
+            progress.append(iconButton("cancel-take", "close", label, (event) => discardTake(take, event.currentTarget)));
+        }
+        header.append(progress);
     }
     const script = element("div", "take-script");
     script.append(element("p", "take-text", take.text), iconButton("", "clone", "Copy text", async () => {
@@ -476,19 +497,7 @@ function takeCard(take) {
         }
         const discard = element("button", "take-action discard", "Discard");
         discard.type = "button";
-        discard.addEventListener("click", async () => {
-            discard.disabled = true;
-            try {
-                await api(`/takes/${take.id}`, { method: "DELETE" });
-                releaseAudio(take.id);
-                state.takes = state.takes.filter((item) => item.id !== take.id);
-                updateTakes();
-                await refresh();
-            } catch (error) {
-                notify(error.message, true);
-                discard.disabled = false;
-            }
-        });
+        discard.addEventListener("click", () => discardTake(take, discard));
         actions.append(discard);
         node.append(actions);
     }

@@ -244,10 +244,10 @@ class Library:
             temporary.unlink(missing_ok=True)
         return self.voice(identifier)
 
-    def discard_take(self, identifier: str) -> None:
+    def discard_take(self, identifier: str, allow_active: bool = False) -> None:
         with self.transaction() as db:
             take = self.take(identifier)
-            if take["status"] in ("queued", "running"):
+            if not allow_active and take["status"] in ("queued", "running"):
                 raise StoreError(409, "This take is still generating.")
             self.wav("takes", identifier).unlink(missing_ok=True)
             db.execute("DELETE FROM takes WHERE id = ?", (identifier,))

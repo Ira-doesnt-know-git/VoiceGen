@@ -56,6 +56,8 @@ uv run --no-sync python -m voicegen.models isolate
 2. In **Generate Audio**, choose a saved voice and enter new text. Each completed take has playback, waveform seeking, WAV download, and discard controls.
 3. **Discard** removes the take and its WAV. A saved voice owns a separate copy of the audition, so you can discard the audition and still use the template. Deleting a saved voice leaves previously generated speech available.
 
+The small **X** on a queued or generating take removes it and stops its generation. Cancelling a running take releases that engine's worker. Its next take reloads the model.
+
 The **Model** selector in Create Voice and Generate Audio defaults to Qwen3-TTS. Each take shows the model that generated it. Both models use the same voice library. Drama-3 auditions use experimental casting from a text description. Review the transcript when saving one as a voice.
 
 In **Generate Audio**, Drama-3 follows the script's language and accepts delivery cues such as `[whispers]` and `[laughs]`. To make a dialogue, select a second saved voice and prefix the lines with `<|speaker:0|>` or `<|speaker:1|>`.
@@ -68,10 +70,12 @@ In **Generate Audio**, **Suggest** drafts a short script using the selected voic
 
 ### Clone Voice
 
-1. Upload a WAV or choose **Record**, then select **Microphone** or **System audio**. Use a clear sample with one speaker. VoiceGen accepts 1–60 seconds of audio.
+1. Upload a WAV or choose **Record**, then select **Microphone** or **System audio**. Use a clear sample with one speaker. Uploaded references must be at least one second long. Recording inside VoiceGen and voice isolation support clips of about one minute.
 2. **System audio** records the sound currently playing on the Mac. On first use, grant **VoiceGen Audio Recorder** permission to record system audio in macOS. **Microphone** uses your browser’s microphone permission.
 3. If the sample has music or other background sound, select **Isolate voice** and compare the two players. **Use isolated audio** switches the reference used for transcription and saving. **Discard preview** keeps the current reference. Any transcript you’ve entered stays editable.
 4. Select **Auto-transcribe** or type the transcript. Review it against the active reference, then select **Save cloned voice**. The voice appears in the shared library for **Generate Audio**.
+
+VoiceGen stores the full uploaded reference. The generation engines have their own memory and context requirements, which increase with reference length. A recording can be saved even when an engine cannot use its full length.
 
 On a fresh checkout, build the system audio recorder once using the macOS Swift toolchain. System audio requires macOS 14.2 or newer.
 
@@ -100,7 +104,7 @@ The browser uses the same API as scripts and potential MCP clients. All routes b
 | `GET /takes` | List takes, optionally filtered by `?mode=design` or `?mode=speech` |
 | `GET /takes/{id}` | Read a take’s status and its audio URL once ready |
 | `GET /takes/{id}/audio` | Play or retrieve its WAV. Add `?download=true` for an attachment |
-| `DELETE /takes/{id}` | Discard a completed or failed take and remove its file |
+| `DELETE /takes/{id}` | Cancel a queued or running take, or discard a finished take, and remove its file |
 | `POST /voices` | Save an audition as a voice with `take_id`, `name`, and optional reviewed `transcript` |
 | `POST /voices/clone` | Save a clone from multipart fields `audio` (WAV), `name`, reviewed `transcript`, and optional `language` |
 | `GET /voices` | List saved voices |

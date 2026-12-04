@@ -5,6 +5,8 @@ from asyncio import get_running_loop
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
 from time import perf_counter
 from typing import Annotated
 from uuid import UUID
@@ -15,13 +17,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .direction import with_default_gender
-from .engine import DramaEngine, EngineError, QwenEngine
+from .engine import DramaEngine, EngineError, WorkerEngine, check_reference_memory
 from .isolation import DialogueIsolator
 from .models import (
     DRAMA_REPOSITORY, DRAMA_SETUP, ISOLATION_REPOSITORY, REPOSITORIES, ROOT, SUGGESTION_REPOSITORY,
     TRANSCRIPTION_REPOSITORY, drama_installed, model_installed,
 )
-from .reference import WhisperTranscriber, read_reference, reference_wav
+from .reference import WhisperTranscriber, read_isolation_reference, write_reference
 from .schema import (
     DesignRequest, Language, Mode, SaveVoiceRequest, SpeechModel, SpeechRequest, Status, Suggestion,
     SuggestionRequest, SystemRecording, Take, Transcription, Voice,
@@ -35,7 +37,7 @@ DATA = Path(os.environ.get("VOICEGEN_DATA_DIR", ROOT / ".data")).expanduser().re
 log = logging.getLogger(__name__)
 
 
-def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=DramaEngine) -> FastAPI:
+def create_app(data_dir: Path = DATA, engine_factory=WorkerEngine, drama_factory=DramaEngine) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         library = Library(data_dir)
@@ -46,6 +48,7 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=D
             system_audio = SystemAudio(data_dir)
             app.state.system_audio = system_audio
             app.state.engine = engine_factory()
+            app.state.jobs = {}
             drama = app.state.drama = drama_factory()
             app.state.writer = Writer()
             app.state.transcriber = WhisperTranscriber()
@@ -63,8 +66,12 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=D
                     if drama is not None:
                         drama.close()
                 finally:
-                    if system_audio is not None:
-                        system_audio.close()
+                    try:
+                        if hasattr(app.state, "engine"):
+                            app.state.engine.unload()
+                    finally:
+                        if system_audio is not None:
+                            system_audio.close()
             finally:
                 library.close()
 
@@ -86,41 +93,55 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=D
     async def store_error(_request: Request, error: StoreError):
         return JSONResponse({"detail": str(error)}, status_code=error.status)
 
-    def run_take(take: dict) -> None:
+    def run_take(take: dict, cancelled: Event) -> None:
         library = app.state.library
         identifier = take["id"]
         temporary = library.wav("takes", identifier).with_suffix(".part")
         try:
             started = perf_counter()
-            library.start_take(identifier)
+            with library.lock:
+                if cancelled.is_set():
+                    return
+                library.start_take(identifier)
             references = []
             for voice_id in filter(None, (take["voice_id"], take["second_voice_id"])):
                 voice = library.voice(voice_id)
+                check_reference_memory(take["model"], voice["duration_seconds"])
                 references.append((library.audio("voices", voice_id), voice["reference_text"]))
             if take["model"] == "drama-3":
                 app.state.engine.unload()
-                duration, peaks = app.state.drama.synthesize(take, references, temporary)
+                duration, peaks = app.state.drama.synthesize(take, references, temporary, cancelled=cancelled)
             else:
                 app.state.drama.close()
                 reference = references[0] if references else None
-                duration, peaks = app.state.engine.synthesize(take, reference, temporary)
-            library.finish_take(identifier, temporary, duration, perf_counter() - started, peaks)
+                duration, peaks = app.state.engine.synthesize(take, reference, temporary, cancelled=cancelled)
+            with library.lock:
+                if not cancelled.is_set():
+                    library.finish_take(identifier, temporary, duration, perf_counter() - started, peaks)
         except (EngineError, StoreError) as error:
-            library.fail_take(identifier, str(error))
+            with library.lock:
+                if not cancelled.is_set():
+                    library.fail_take(identifier, str(error))
         except Exception as error:
-            log.exception("Generation failed for take %s", identifier)
-            library.fail_take(identifier, f"Generation failed ({type(error).__name__}). Check the VoiceGen server log.")
+            with library.lock:
+                if not cancelled.is_set():
+                    log.exception("Generation failed for take %s", identifier)
+                    library.fail_take(identifier, f"Generation failed ({type(error).__name__}). Check the VoiceGen server log.")
         finally:
             temporary.unlink(missing_ok=True)
+            with library.lock:
+                app.state.jobs.pop(identifier, None)
 
     def enqueue(mode: Mode, **fields) -> dict:
         library = app.state.library
         # Keep queue insertion and dispatch in the same order for concurrent callers.
         with library.lock:
             take = library.queue_take(mode, **fields)
+            cancelled = app.state.jobs[take["id"]] = Event()
             try:
-                app.state.worker.submit(run_take, take)
+                app.state.worker.submit(run_take, take, cancelled)
             except RuntimeError:
+                app.state.jobs.pop(take["id"], None)
                 library.fail_take(take["id"], "VoiceGen is shutting down.")
                 return library.take(take["id"])
         return take
@@ -165,12 +186,10 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=D
         if not model_installed("whisper"):
             raise StoreError(503, "Install Whisper with: uv run --no-sync python -m voicegen.models whisper")
 
-        def run_transcription() -> dict:
-            data = read_reference(audio.file)
-            return app.state.transcriber.transcribe(data, language)
-
         try:
-            return await get_running_loop().run_in_executor(app.state.writer_worker, run_transcription)
+            return await get_running_loop().run_in_executor(
+                app.state.writer_worker, app.state.transcriber.transcribe, audio.file, language,
+            )
         except StoreError:
             raise
         except Exception as error:
@@ -186,7 +205,7 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=D
             raise StoreError(503, "Install MossFormer2 with: uv run --no-sync python -m voicegen.models isolate")
 
         def run_isolation() -> bytes:
-            data = read_reference(audio.file)
+            data = read_isolation_reference(audio.file)
             return app.state.isolator.isolate(data)
 
         try:
@@ -280,7 +299,16 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=D
 
     @api.delete("/takes/{take_id}", status_code=204)
     def discard_take(take_id: UUID):
-        app.state.library.discard_take(str(take_id))
+        library = app.state.library
+        identifier = str(take_id)
+        with library.lock:
+            take = library.take(identifier)
+            cancelled = app.state.jobs.get(identifier)
+            if cancelled is not None and take["status"] in ("queued", "running"):
+                cancelled.set()
+                engine = app.state.drama if take["model"] == "drama-3" else app.state.engine
+                engine.cancel(cancelled)
+            library.discard_take(identifier, allow_active=True)
         return Response(status_code=204)
 
     @api.get("/voices", response_model=list[Voice])
@@ -294,14 +322,16 @@ def create_app(data_dir: Path = DATA, engine_factory=QwenEngine, drama_factory=D
     @api.post("/voices/clone", status_code=201, response_model=Voice)
     def clone_voice(
         audio: UploadFile, name: Annotated[str, Form(min_length=1, max_length=80)],
-        transcript: Annotated[str, Form(min_length=1, max_length=4000)],
+        transcript: Annotated[str, Form(min_length=1)],
         language: Annotated[Language, Form()] = "auto",
     ):
         name, transcript = name.strip(), transcript.strip()
         if not name or not transcript:
             raise StoreError(422, "Enter a voice name and the reviewed transcript.")
-        wav, duration = reference_wav(read_reference(audio.file))
-        return app.state.library.save_reference(name, transcript, language, duration, wav)
+        with TemporaryDirectory(prefix="voicegen-reference-") as temporary:
+            path = Path(temporary) / "reference.wav"
+            duration = write_reference(audio.file, path)
+            return app.state.library.save_reference(name, transcript, language, duration, path)
 
     @api.get("/voices/{voice_id}", response_model=Voice)
     def get_voice(voice_id: UUID):

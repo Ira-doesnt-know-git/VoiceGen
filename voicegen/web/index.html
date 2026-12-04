@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#11131d">
     <title>VoiceGen</title>
-    <link rel="stylesheet" href="/assets/styles.css?v=take-copy">
-    <script type="module" src="/assets/app.js?v=take-copy"></script>
+    <link rel="stylesheet" href="/assets/styles.css?v=cancel-take">
+    <script type="module" src="/assets/app.js?v=cancel-take"></script>
 </head>
 <body>
     <div class="shell">
@@ -142,7 +142,7 @@
                                     <span id="clone-record-time" class="metadata" hidden></span>
                                 </div>
                             </div>
-                            <p class="field-note">Aim for 5–15 seconds of clear speech from one speaker. The maximum is 60 seconds.</p>
+                            <p class="field-note">Use clear speech from one speaker.</p>
                             <div id="clone-sample" class="field" hidden>
                                 <div class="field-header">
                                     <span id="clone-sample-name"></span>
@@ -153,6 +153,7 @@
                                     <button id="clone-isolate" class="button secondary" type="button" disabled>Isolate voice</button>
                                 </div>
                                 <p id="clone-isolate-help" class="field-note" hidden>Install MossFormer2 with <code>uv run --no-sync python -m voicegen.models isolate</code> to isolate speech.</p>
+                                <p id="clone-isolate-limit" class="field-note" hidden>Voice isolation supports clips up to 60 seconds.</p>
                             </div>
                             <section id="clone-isolation" class="field" aria-labelledby="clone-isolation-label" hidden>
                                 <h3 id="clone-isolation-label">Isolated preview</h3>
@@ -178,7 +179,7 @@
                                     <label for="clone-transcript">Transcript</label>
                                     <button id="clone-transcribe" type="button" class="button secondary" disabled>Auto-transcribe</button>
                                 </div>
-                                <textarea id="clone-transcript" name="transcript" rows="6" maxlength="4000" required placeholder="Enter exactly what is said in the reference, or use Auto-transcribe."></textarea>
+                                <textarea id="clone-transcript" name="transcript" rows="6" required placeholder="Enter exactly what is said in the reference, or use Auto-transcribe."></textarea>
                                 <p class="field-note">Check the words against the recording before saving.</p>
                                 <p id="clone-whisper-help" class="field-note" hidden>Install Whisper with <code>uv run --no-sync python -m voicegen.models whisper</code> to auto-transcribe.</p>
                             </div>

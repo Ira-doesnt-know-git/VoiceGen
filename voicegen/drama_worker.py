@@ -82,7 +82,9 @@ def main():
             try:
                 if model is None:
                     model = load_model(model_path)
-                generate(model, **json.loads(line))
+                request = json.loads(line)
+                take = request["take"]
+                generate(model, take["text"], request["references"], take["prompt"], request["output"])
                 result = {}
             except ValueError as error:
                 result = {"error": str(error)}
