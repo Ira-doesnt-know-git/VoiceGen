@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#11131d">
     <title>VoiceGen</title>
-    <link rel="stylesheet" href="/assets/styles.css?v=cancel-take">
-    <script type="module" src="/assets/app.js?v=cancel-take"></script>
+    <link rel="stylesheet" href="/assets/styles.css?v=model-downloads">
+    <script type="module" src="/assets/app.js?v=model-downloads"></script>
 </head>
 <body>
     <div class="shell">
@@ -20,8 +20,10 @@
                 <div id="voice-library" class="voice-library"></div>
             </section>
             <footer class="model-status">
-                <span class="status-dot"></span>
-                <span id="model-status">Checking models</span>
+                <button id="models-open" type="button" aria-controls="models-panel">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span id="model-status">Models</span>
+                </button>
                 <a href="/api/v1/openapi.json" target="_blank" rel="noopener">API</a>
             </footer>
         </aside>
@@ -43,6 +45,15 @@
             <div class="workspaces">
                 <div id="service-error" class="notice" role="status" hidden></div>
                 <div id="model-notice" class="notice" hidden></div>
+                <section id="models-panel" aria-labelledby="models-title" hidden>
+                    <div class="workspace-heading">
+                        <h1 id="models-title">Models</h1>
+                        <p>Download once, then use offline. No Hugging Face account required.</p>
+                    </div>
+                    <div class="models-summary"><span id="models-disk">Checking disk space</span><span>Downloads continue when you leave this page.</span></div>
+                    <div id="model-cards" class="model-cards"></div>
+                    <p class="field-note models-help">One download at a time. Cancel keeps partial files; Resume continues the same model version, including after restarting VoiceGen.</p>
+                </section>
                 <section id="design-panel" role="tabpanel" aria-labelledby="design-tab">
                     <div class="workspace-heading">
                         <h1>Create Voice</h1>
@@ -152,7 +163,7 @@
                                 <div class="capture-actions" id="clone-isolate-actions">
                                     <button id="clone-isolate" class="button secondary" type="button" disabled>Isolate voice</button>
                                 </div>
-                                <p id="clone-isolate-help" class="field-note" hidden>Install MossFormer2 with <code>uv run --no-sync python -m voicegen.models isolate</code> to isolate speech.</p>
+                                <p id="clone-isolate-help" class="field-note" hidden>Install MossFormer2 in <a href="#models" data-open-models>Models</a> to isolate speech.</p>
                                 <p id="clone-isolate-limit" class="field-note" hidden>Voice isolation supports clips up to 60 seconds.</p>
                             </div>
                             <section id="clone-isolation" class="field" aria-labelledby="clone-isolation-label" hidden>
@@ -181,7 +192,7 @@
                                 </div>
                                 <textarea id="clone-transcript" name="transcript" rows="6" required placeholder="Enter exactly what is said in the reference, or use Auto-transcribe."></textarea>
                                 <p class="field-note">Check the words against the recording before saving.</p>
-                                <p id="clone-whisper-help" class="field-note" hidden>Install Whisper with <code>uv run --no-sync python -m voicegen.models whisper</code> to auto-transcribe.</p>
+                                <p id="clone-whisper-help" class="field-note" hidden>Install Whisper in <a href="#models" data-open-models>Models</a> to auto-transcribe.</p>
                             </div>
                             <div class="editor-actions clone-save">
                                 <button id="clone-save" class="button primary" type="submit" disabled>Save cloned voice</button>

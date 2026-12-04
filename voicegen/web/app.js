@@ -1,4 +1,5 @@
 import {setupClone} from "./clone.js?v=long-reference";
+import {setupModels} from "./models.js?v=model-downloads";
 
 const icons = {
     tune: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
@@ -94,24 +95,20 @@ function notify(message, error = false) {
 }
 
 function paintModelStatus() {
-    const count = Object.values(state.status?.models ?? {}).filter((model) => model.installed).length;
-    $("#model-status").textContent = state.status
-        ? ["Models missing", "1 model installed", "Models installed"][count]
-        : "Checking models";
-    $(".model-status").classList.toggle("ready", count === 2);
     const currentModel = {design: "design", speech: "base"}[state.mode];
     const drama = currentModel && $(`#${state.mode}-model`).value === "drama-3";
     const missing = state.status && currentModel && !modelReady(state.mode, currentModel);
     const notice = $("#model-notice");
     notice.hidden = !missing;
-    if (missing && drama) {
-        notice.textContent = "Drama-3 setup is missing. See the Drama-3 setup instructions in the VoiceGen README.";
-    } else if (missing) {
-        const modelName = currentModel === "design" ? "VoiceDesign" : "Base";
-        notice.replaceChildren(
-            document.createTextNode(`Install the ${modelName} model with `),
-            element("code", "", `uv run --extra mlx python -m voicegen.models ${currentModel}`),
-        );
+    if (missing) {
+        const modelName = drama ? "Drama-3" : currentModel === "design" ? "VoiceDesign" : "Base";
+        if (notice.dataset.model !== modelName) {
+            const open = element("button", "models-link", "Open Models");
+            open.type = "button";
+            open.onclick = () => showTab("models");
+            notice.replaceChildren(document.createTextNode(`${modelName} is not ready. `), open);
+            notice.dataset.model = modelName;
+        }
     }
     updateDramaControls();
     updateSubmitButtons();
@@ -560,11 +557,14 @@ function showTab(mode) {
     for (const tab of workspaceTabs) {
         const selected = tab.dataset.tab === mode;
         tab.setAttribute("aria-selected", String(selected));
-        tab.tabIndex = selected ? 0 : -1;
+        tab.tabIndex = selected || (mode === "models" && tab.dataset.tab === "design") ? 0 : -1;
         document.getElementById(tab.getAttribute("aria-controls")).hidden = !selected;
     }
+    $("#models-panel").hidden = mode !== "models";
+    $("#models-open").setAttribute("aria-expanded", String(mode === "models"));
     if (mode === "speech") history.replaceState(null, "", "#generate");
     else if (mode === "clone") history.replaceState(null, "", "#clone");
+    else if (mode === "models") history.replaceState(null, "", "#models");
     else if (location.hash) history.replaceState(null, "", location.pathname);
     updateLibrary();
     paintModelStatus();
@@ -572,6 +572,11 @@ function showTab(mode) {
 }
 
 const workspaceTabs = Array.from(document.querySelectorAll("[role=tab]"));
+$("#models-open").addEventListener("click", () => showTab("models"));
+document.querySelectorAll("[data-open-models]").forEach((link) => link.addEventListener("click", (event) => {
+    event.preventDefault();
+    showTab("models");
+}));
 workspaceTabs.forEach((tab, index) => {
     tab.addEventListener("click", () => showTab(tab.dataset.tab));
     tab.addEventListener("keydown", (event) => {
@@ -659,12 +664,13 @@ async function refresh() {
     const version = ++refreshVersion;
     const errorBox = $("#service-error");
     try {
-        const [status, voices, takes] = await Promise.all([api("/status"), api("/voices"), api("/takes")]);
+        const [status, voices, takes, inventory] = await Promise.all([api("/status"), api("/voices"), api("/takes"), api("/models")]);
         if (version !== refreshVersion) return;
         if (state.voices.some((voice) => voice.id === activeId) && !voices.some((voice) => voice.id === activeId)) {
             releaseAudio(activeId);
         }
         Object.assign(state, { status, voices, takes });
+        models.paint(inventory);
         errorBox.hidden = true;
         paintModelStatus();
         updateLibrary();
@@ -680,7 +686,7 @@ async function refresh() {
 async function poll() {
     await refresh();
     const running = state.takes.some((take) => take.status === "running" || take.status === "queued");
-    setTimeout(poll, running ? 850 : 3000);
+    setTimeout(poll, running || models.busy ? 850 : 3000);
 }
 
 const clone = setupClone({
@@ -690,7 +696,8 @@ const clone = setupClone({
         void refresh();
     },
 });
+const models = setupModels({api, notify, refresh});
 
 updateTakes();
-showTab({"#generate": "speech", "#clone": "clone"}[location.hash] ?? "design");
+showTab({"#generate": "speech", "#clone": "clone", "#models": "models"}[location.hash] ?? "design");
 poll();

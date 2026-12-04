@@ -26,6 +26,16 @@ MODEL_REPOSITORIES = {
     "isolate": ISOLATION_REPOSITORY,
 }
 MODEL_LOAD_LOCK = Lock()
+REQUIRED_FILES = {
+    "drama": DRAMA_FILES,
+    "isolate": ("config.json", "model.safetensors"),
+    "suggest": ("chat_template.jinja", "config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"),
+    "whisper": ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"),
+    **dict.fromkeys(REPOSITORIES, (
+        "config.json", "merges.txt", "model.safetensors", "tokenizer_config.json", "vocab.json",
+        "speech_tokenizer/config.json", "speech_tokenizer/model.safetensors",
+    )),
+}
 
 
 def drama_installed() -> bool:
@@ -38,25 +48,7 @@ def model_path(kind: str) -> Path:
 
 def model_installed(kind: str) -> bool:
     path = model_path(kind)
-    if kind == "isolate":
-        return all((path / name).is_file() for name in ("config.json", "model.safetensors"))
-    if kind == "suggest":
-        return all((path / name).is_file() for name in (
-            "chat_template.jinja", "config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json",
-        ))
-    if kind == "whisper":
-        return all((path / name).is_file() for name in (
-            "config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json",
-        ))
-    return all((path / name).is_file() for name in (
-        "config.json",
-        "merges.txt",
-        "model.safetensors",
-        "tokenizer_config.json",
-        "vocab.json",
-        "speech_tokenizer/config.json",
-        "speech_tokenizer/model.safetensors",
-    ))
+    return all((path / name).is_file() for name in REQUIRED_FILES[kind])
 
 
 def main() -> None:

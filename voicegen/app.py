@@ -17,19 +17,20 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .direction import with_default_gender
+from .downloads import ModelDownloads
 from .engine import DramaEngine, EngineError, WorkerEngine, check_reference_memory
 from .isolation import DialogueIsolator
 from .models import (
-    DRAMA_REPOSITORY, DRAMA_SETUP, ISOLATION_REPOSITORY, REPOSITORIES, ROOT, SUGGESTION_REPOSITORY,
-    TRANSCRIPTION_REPOSITORY, drama_installed, model_installed,
+    DRAMA_REPOSITORY, ISOLATION_REPOSITORY, REPOSITORIES, ROOT, SUGGESTION_REPOSITORY,
+    TRANSCRIPTION_REPOSITORY,
 )
 from .reference import WhisperTranscriber, read_isolation_reference, write_reference
 from .schema import (
-    DesignRequest, Language, Mode, SaveVoiceRequest, SpeechModel, SpeechRequest, Status, Suggestion,
+    DesignRequest, DownloadModel, Language, Mode, ModelInventory, ModelKind, SaveVoiceRequest, SpeechModel, SpeechRequest, Status, Suggestion,
     SuggestionRequest, SystemRecording, Take, Transcription, Voice,
 )
 from .storage import Library, StoreError
-from .suggestions import SETUP, SuggestionError, Writer, available as suggestions_available
+from .suggestions import SuggestionError, Writer
 from .system_audio import SystemAudio
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -37,14 +38,16 @@ DATA = Path(os.environ.get("VOICEGEN_DATA_DIR", ROOT / ".data")).expanduser().re
 log = logging.getLogger(__name__)
 
 
-def create_app(data_dir: Path = DATA, engine_factory=WorkerEngine, drama_factory=DramaEngine) -> FastAPI:
+def create_app(data_dir: Path = DATA, engine_factory=WorkerEngine, drama_factory=DramaEngine, downloads_factory=ModelDownloads) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         library = Library(data_dir)
         system_audio = None
         drama = None
+        downloads = None
         try:
             app.state.library = library
+            downloads = app.state.downloads = downloads_factory(data_dir)
             system_audio = SystemAudio(data_dir)
             app.state.system_audio = system_audio
             app.state.engine = engine_factory()
@@ -62,6 +65,8 @@ def create_app(data_dir: Path = DATA, engine_factory=WorkerEngine, drama_factory
                 yield
         finally:
             try:
+                if downloads is not None:
+                    downloads.close()
                 try:
                     if drama is not None:
                         drama.close()
@@ -148,43 +153,55 @@ def create_app(data_dir: Path = DATA, engine_factory=WorkerEngine, drama_factory
 
     api = APIRouter(prefix="/api/v1")
 
+    @api.get("/models", response_model=ModelInventory)
+    def models():
+        return app.state.downloads.inventory()
+
+    @api.post("/models/{kind}/download", response_model=DownloadModel, status_code=202)
+    def download_model(kind: ModelKind):
+        return app.state.downloads.start(kind)
+
+    @api.delete("/models/{kind}/download", response_model=DownloadModel)
+    def cancel_download(kind: ModelKind):
+        return app.state.downloads.cancel(kind)
+
     def require_model(model: SpeechModel, qwen_kind: str) -> None:
         if model == "drama-3":
-            if not drama_installed():
-                raise StoreError(503, DRAMA_SETUP)
-        elif not model_installed(qwen_kind):
+            if not app.state.downloads.available("drama"):
+                raise StoreError(503, "Open Models to download or finish setting up Drama-3.")
+        elif not app.state.downloads.available(qwen_kind):
             name = "VoiceDesign" if qwen_kind == "design" else "Base"
             raise StoreError(
-                503, f"{name} model is missing. Run: uv run --extra mlx python -m voicegen.models {qwen_kind}",
+                503, f"Open Models to download or finish setting up {name}.",
             )
 
     @api.get("/status", response_model=Status)
     def status():
         return {
             "models": {
-                kind: {"repository": repo, "installed": model_installed(kind)}
+                kind: {"repository": repo, "installed": app.state.downloads.available(kind)}
                 for kind, repo in REPOSITORIES.items()
             },
             "busy": app.state.library.busy(),
-            "drama_model": {"repository": DRAMA_REPOSITORY, "installed": drama_installed()},
+            "drama_model": {"repository": DRAMA_REPOSITORY, "installed": app.state.downloads.available("drama")},
             "suggestion_model": {
                 "repository": SUGGESTION_REPOSITORY,
-                "installed": suggestions_available(),
+                "installed": app.state.downloads.available("suggest"),
             },
             "transcription_model": {
                 "repository": TRANSCRIPTION_REPOSITORY,
-                "installed": model_installed("whisper"),
+                "installed": app.state.downloads.available("whisper"),
             },
             "isolation_model": {
                 "repository": ISOLATION_REPOSITORY,
-                "installed": model_installed("isolate"),
+                "installed": app.state.downloads.available("isolate"),
             },
         }
 
     @api.post("/transcriptions", response_model=Transcription)
     async def transcribe(audio: UploadFile, language: Annotated[Language, Form()] = "auto"):
-        if not model_installed("whisper"):
-            raise StoreError(503, "Install Whisper with: uv run --no-sync python -m voicegen.models whisper")
+        if not app.state.downloads.available("whisper"):
+            raise StoreError(503, "Open Models to download or finish setting up Whisper.")
 
         try:
             return await get_running_loop().run_in_executor(
@@ -201,8 +218,8 @@ def create_app(data_dir: Path = DATA, engine_factory=WorkerEngine, drama_factory
         responses={200: {"content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}}},
     )
     async def isolate(audio: UploadFile) -> Response:
-        if not model_installed("isolate"):
-            raise StoreError(503, "Install MossFormer2 with: uv run --no-sync python -m voicegen.models isolate")
+        if not app.state.downloads.available("isolate"):
+            raise StoreError(503, "Open Models to download or finish setting up MossFormer2.")
 
         def run_isolation() -> bytes:
             data = read_isolation_reference(audio.file)
@@ -240,8 +257,8 @@ def create_app(data_dir: Path = DATA, engine_factory=WorkerEngine, drama_factory
 
     @api.post("/suggestions", response_model=Suggestion)
     async def suggest(body: SuggestionRequest):
-        if not suggestions_available():
-            raise StoreError(503, SETUP)
+        if not app.state.downloads.available("suggest"):
+            raise StoreError(503, "Open Models to download or finish setting up the writing model.")
         try:
             return await get_running_loop().run_in_executor(
                 app.state.writer_worker, app.state.writer.suggest, body,

@@ -12,6 +12,29 @@ SpeechModel = Literal["qwen3-tts", "drama-3"]
 VoiceGender = Literal["male", "female", "neutral"]
 TakeState = Literal["queued", "running", "ready", "failed"]
 SuggestionTarget = Literal["description", "script"]
+ModelKind = Literal["design", "base", "drama", "suggest", "whisper", "isolate"]
+
+
+class DownloadModel(BaseModel):
+    id: ModelKind
+    name: str
+    purpose: str
+    repository: str
+    status: Literal["missing", "ready", "setup-needed", "preparing", "downloading", "verifying", "installing", "cancelled", "interrupted", "error"]
+    weights_installed: bool
+    runtime_ready: bool
+    total_bytes: int
+    size_estimated: bool
+    downloaded_bytes: int
+    bytes_per_second: float
+    current_file: str | None
+    error: str | None
+    free_bytes: int
+
+
+class ModelInventory(BaseModel):
+    models: list[DownloadModel]
+    free_bytes: int
 
 
 class RequestBody(BaseModel):

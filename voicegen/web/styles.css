@@ -59,6 +59,32 @@ button svg, .brand-mark { flex: none; }
 .model-status.ready .status-dot { background: var(--green); }
 .model-status a { margin-left: auto; text-decoration: none; color: var(--accent); font: 11px var(--mono); }
 .model-status a:hover { text-decoration: underline; }
+#models-open { display: flex; align-items: center; gap: 8px; padding: 5px 0; border: 0; background: transparent; color: inherit; text-align: left; font-size: inherit; }
+#models-open:hover, #models-open[aria-expanded="true"] { color: var(--accent); }
+.models-link { background: transparent; color: var(--accent); padding: 0; border: 0; text-decoration: underline; }
+.models-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+#models-disk { color: var(--text); }
+.model-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr)); gap: 18px; }
+.model-card { display: flex; flex-direction: column; min-width: 0; padding: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 15px; }
+.model-card-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; justify-content: space-between; }
+.model-card h2 { font-size: 16px; font-weight: 650; letter-spacing: -.02em; }
+.model-state { color: var(--amber); font-size: 12px; }
+.model-card[data-status="ready"] .model-state { color: var(--green); }
+.model-purpose { color: var(--muted); font-size: 13px; margin: 10px 0 24px; }
+.model-card-footer { display: flex; gap: 12px; justify-content: space-between; align-items: center; margin-top: auto; }
+.model-card-footer > div { display: grid; gap: 3px; }
+.model-card-footer a { color: var(--muted); font-size: 11px; text-underline-offset: 3px; }
+.model-size { font: 12px var(--mono); }
+.model-card .button { padding: 7px 13px; font-size: 13px; }
+.model-transfer { margin-bottom: 18px; }
+.model-transfer progress { display: block; width: 100%; height: 7px; accent-color: var(--accent); border: 0; border-radius: 5px; background: var(--field); overflow: hidden; }
+.model-transfer progress::-webkit-progress-bar { background: var(--field); }
+.model-transfer progress::-webkit-progress-value { background: var(--accent); border-radius: 5px; }
+.model-progress-text { display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; margin-top: 8px; color: var(--muted); font: 11px var(--mono); }
+.model-file { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; margin-top: 5px; }
+.model-error { color: var(--amber); font-size: 13px; margin-bottom: 18px; overflow-wrap: anywhere; }
+.models-help { margin-top: 20px; }
+.model-credit { margin-top: 13px; color: var(--muted); font-size: 10px; }
 
 .topbar { position: sticky; top: 0; z-index: 1; height: 69px; padding: 0 clamp(20px, 4vw, 58px); display: flex; align-items: stretch; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); background: var(--canvas); }
 .tabs { display: flex; align-items: stretch; gap: clamp(14px, 3vw, 28px); }

@@ -52,6 +52,12 @@ uv run --no-sync python -m voicegen.models isolate
 
 ## Use the app
 
+Open **Models** at the bottom of the voice library to manage all six model packs. Each card shows its purpose, size, and readiness; the page also shows free disk space. **Download** starts a background transfer with byte progress and speed. **Cancel** retains partial files, **Resume** continues them, and **Retry** continues after a failure. You can leave the page or reload the browser while downloading. After restarting VoiceGen, select **Resume** on an interrupted download.
+
+Downloads use public Hugging Face repositories and require no account. Existing Hugging Face credentials, if configured, are honored automatically. Downloads are pinned to one revision so resumed files match. VoiceGen checks remaining disk space and verifies downloaded weight checksums. Missing Python runtimes are installed with `uv`; Drama-3 retains its separate environment and pinned `mlx-audio==0.6.5`. Model files already present are reused. Only one model downloads at a time.
+
+Transfer state and logs live in `.data/model-downloads/<model>/`; resumable partial files stay beside the model in `.voicegen-downloads/<revision>/`. Cancel does not remove these files.
+
 1. In **Create Voice**, write a voice description and generate one or more takes from the audition script. Play them and save your favorite as a named voice.
 2. In **Generate Audio**, choose a saved voice and enter new text. Each completed take has playback, waveform seeking, WAV download, and discard controls.
 3. **Discard** removes the take and its WAV. A saved voice owns a separate copy of the audition, so you can discard the audition and still use the template. Deleting a saved voice leaves previously generated speech available.
@@ -92,6 +98,9 @@ The browser uses the same API as scripts and potential MCP clients. All routes b
 | Method and path | Function |
 | --- | --- |
 | `GET /status` | TTS, writing, transcription, and isolation model installation plus audio queue status |
+| `GET /models` | All model packs, readiness, free disk space, transfer state, byte counts, speed, and errors |
+| `POST /models/{kind}/download` | Start, resume, or retry a model download; returns HTTP 202. `kind`: `design`, `base`, `drama`, `suggest`, `whisper`, or `isolate` |
+| `DELETE /models/{kind}/download` | Cancel a transfer and keep partial files for resuming |
 | `POST /isolations` | Reduce background noise in the multipart `audio` WAV using MossFormer2 SE. Returns an `audio/wav` preview without saving to the library |
 | `POST /transcriptions` | Transcribe a WAV locally with Whisper. Multipart fields are `audio` and optional `language`. Returns text for review |
 | `POST /system-recordings` | Start macOS system audio capture |
