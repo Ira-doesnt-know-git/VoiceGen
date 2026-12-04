@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import RLock
 
 from .models import (
-    DRAMA_MODEL, DRAMA_PYTHON, DRAMA_REPOSITORY, MODEL_DIR, MODEL_REPOSITORIES,
+    DRAMA_PYTHON, MODEL_DIR, MODEL_REPOSITORIES,
     REQUIRED_FILES, ROOT, model_path,
 )
 from .storage import StoreError
@@ -26,11 +26,10 @@ CATALOG = {
     "whisper": ("Whisper large-v3-turbo", "Transcribe reference audio for voice cloning.", 868_000_000),
     "isolate": ("MossFormer2 SE", "Isolate speech from background sound.", 221_000_000),
 }
-DRAMA_REVISION = "2b0c8028998533972e77359cce56b8bf1c5d6d4a"
 
 
 def directory(kind: str) -> Path:
-    return DRAMA_MODEL if kind == "drama" else model_path(kind)
+    return model_path(kind)
 
 
 def read_json(path: Path) -> dict:
@@ -126,7 +125,7 @@ class ModelDownloads:
         name, purpose, estimate = CATALOG[kind]
         return {
             "id": kind, "name": name, "purpose": purpose,
-            "repository": DRAMA_REPOSITORY if kind == "drama" else MODEL_REPOSITORIES[kind],
+            "repository": MODEL_REPOSITORIES[kind],
             "status": status, "weights_installed": weights, "runtime_ready": runtime,
             "total_bytes": state.get("total_bytes", estimate), "size_estimated": "total_bytes" not in state,
             "downloaded_bytes": state.get("downloaded_bytes", 0) if status != "ready" else state.get("total_bytes", estimate),

@@ -13,17 +13,21 @@ SUGGESTION_REPOSITORY = "mlx-community/Qwen3.5-4B-4bit"
 TRANSCRIPTION_REPOSITORY = "mlx-community/whisper-large-v3-turbo-asr-8bit"
 ISOLATION_REPOSITORY = "starkdmi/MossFormer2-SE"
 DRAMA_REPOSITORY = "mlx-community/fish-audio-drama-3-4bit"
-DRAMA_HOME = Path.home() / "Desktop" / "Drama3_Tests"
-DRAMA_PYTHON = Path(os.environ.get("VOICEGEN_DRAMA3_PYTHON", DRAMA_HOME / ".venv/bin/python")).expanduser()
-DRAMA_MODEL = Path(os.environ.get("VOICEGEN_DRAMA3_MODEL_DIR", DRAMA_HOME / ".models/drama-3-4bit")).expanduser()
+DRAMA_REVISION = "2b0c8028998533972e77359cce56b8bf1c5d6d4a"
+DRAMA_PYTHON = Path(os.environ.get(
+    "VOICEGEN_DRAMA3_PYTHON", ROOT / ".runtimes/drama-3/bin/python",
+)).expanduser().absolute()
+DRAMA_MODEL = Path(os.environ.get(
+    "VOICEGEN_DRAMA3_MODEL_DIR", MODEL_DIR / "drama-3-4bit",
+)).expanduser().resolve()
 DRAMA_FILES = (
     "config.json", "tokenizer.json", "codec.safetensors",
     *(f"model-{index:05d}.safetensors" for index in range(1, 7)),
 )
-DRAMA_SETUP = "Set up the local Drama-3 runtime as described in the VoiceGen README."
+DRAMA_SETUP = "Open Models to download or finish setting up Drama-3 inside VoiceGen."
 MODEL_REPOSITORIES = {
     **REPOSITORIES, "suggest": SUGGESTION_REPOSITORY, "whisper": TRANSCRIPTION_REPOSITORY,
-    "isolate": ISOLATION_REPOSITORY,
+    "isolate": ISOLATION_REPOSITORY, "drama": DRAMA_REPOSITORY,
 }
 MODEL_LOAD_LOCK = Lock()
 REQUIRED_FILES = {
@@ -43,7 +47,7 @@ def drama_installed() -> bool:
 
 
 def model_path(kind: str) -> Path:
-    return MODEL_DIR / MODEL_REPOSITORIES[kind].split("/")[-1]
+    return DRAMA_MODEL if kind == "drama" else MODEL_DIR / MODEL_REPOSITORIES[kind].split("/")[-1]
 
 
 def model_installed(kind: str) -> bool:
@@ -62,7 +66,9 @@ def main() -> None:
         path = model_path(kind)
         repository = MODEL_REPOSITORIES[kind]
         print(f"Downloading {repository} to {path}", flush=True)
-        snapshot_download(repository, local_dir=path, max_workers=3)
+        # Match the revision used by the Models page for the pinned Drama runtime.
+        snapshot_download(repository, local_dir=path, max_workers=3,
+                          revision=DRAMA_REVISION if kind == "drama" else None)
         if not model_installed(kind):
             raise RuntimeError(f"Missing model files in {path}")
         print(f"Installed {kind} model.", flush=True)

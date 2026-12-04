@@ -25,9 +25,9 @@ Pass `design` or `base` to download or repair just one model. VoiceGen can run o
 
 ### Drama-3 setup
 
-VoiceGen reuses the 4-bit weights and Python environment from `~/Desktop/Drama3_Tests`. VoiceGen launches its own worker, so only its server needs to be running. Built with Fish Audio. [Model weights](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) · [Fish Audio Community License](https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE)
+Open **Models** and select **Download** on Drama-3. VoiceGen installs the 4-bit weights in `.models/drama-3-4bit/` and its separate Python environment in `.runtimes/drama-3/`, both inside the VoiceGen folder. No other app or test project is required. VoiceGen launches its own worker. Built with Fish Audio. [Model weights](https://huggingface.co/mlx-community/fish-audio-drama-3-4bit) · [Fish Audio Community License](https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE)
 
-For a different installation, set `VOICEGEN_DRAMA3_PYTHON` to the Python executable in a separate environment with `mlx-audio==0.6.5`. Set `VOICEGEN_DRAMA3_MODEL_DIR` to the directory containing the 4-bit weights. Restart VoiceGen after changing these paths.
+`VOICEGEN_MODEL_DIR` changes the parent folder for all six models, including Drama-3. For an explicit Drama-3 override, set `VOICEGEN_DRAMA3_MODEL_DIR` to its weights folder or `VOICEGEN_DRAMA3_PYTHON` to a separate environment's Python executable with `mlx-audio==0.6.5`. These overrides are optional. Restart VoiceGen after changing them.
 
 ### Optional tools
 
@@ -89,7 +89,7 @@ On a fresh checkout, build the system audio recorder once using the macOS Swift 
 uv run --no-sync python -m voicegen.system_audio --build
 ```
 
-Local data lives in `.data/`, including the SQLite database and both audio libraries. Models live in `.models/`. Set `VOICEGEN_DATA_DIR` or `VOICEGEN_MODEL_DIR` to use a different directory. Each data directory is served by one VoiceGen process.
+Local data lives in `.data/`, including the SQLite database and both audio libraries. All models live in `.models/`. Qwen, the writing model, Whisper, and MossFormer2 use VoiceGen's main `.venv/`; Drama-3 uses `.runtimes/drama-3/` because it requires a different MLX Audio version. These folders are excluded from Git. Set `VOICEGEN_DATA_DIR` or `VOICEGEN_MODEL_DIR` to use a different data or model directory. Each data directory is served by one VoiceGen process.
 
 ## API
 

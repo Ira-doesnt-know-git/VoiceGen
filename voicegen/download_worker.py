@@ -13,8 +13,8 @@ import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-from .downloads import DRAMA_REVISION, directory, disk_free, read_json, runtime_ready, write_json
-from .models import DRAMA_PYTHON, DRAMA_REPOSITORY, MODEL_REPOSITORIES, REQUIRED_FILES, ROOT
+from .downloads import directory, disk_free, read_json, runtime_ready, write_json
+from .models import DRAMA_PYTHON, DRAMA_REVISION, MODEL_REPOSITORIES, REQUIRED_FILES, ROOT
 
 
 class DownloadError(Exception):
@@ -44,7 +44,7 @@ def manifest(kind: str, path: Path) -> dict:
         return cached
     from huggingface_hub import HfApi
 
-    repo = DRAMA_REPOSITORY if kind == "drama" else MODEL_REPOSITORIES[kind]
+    repo = MODEL_REPOSITORIES[kind]
     info = HfApi().model_info(repo, revision=DRAMA_REVISION if kind == "drama" else "main", files_metadata=True)
     files = []
     for item in info.siblings:
@@ -89,7 +89,9 @@ def install_runtime(kind: str, reporter: Reporter) -> None:
     try:
         if kind == "drama":
             if not DRAMA_PYTHON.exists():
-                subprocess.run([uv, "venv", "--python", sys.executable, str(DRAMA_PYTHON.parent.parent)], check=True, env=environment)
+                runtime_dir = DRAMA_PYTHON.parent.parent
+                runtime_dir.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run([uv, "venv", "--python", sys.executable, str(runtime_dir)], check=True, env=environment)
             command = [uv, "pip", "install", "--python", str(DRAMA_PYTHON), "mlx-audio==0.6.5"]
         else:
             command = [uv, "sync", "--locked", "--extra", "mlx", "--extra", "suggestions", "--inexact"]
